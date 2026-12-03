@@ -15,6 +15,7 @@ This guide is for first-time users, even without any experience with cameras or 
 - [I don't see the video](#i-dont-see-the-video)
 - [Using the controls](#using-the-controls)
 - [Presets](#presets)
+- [Speeds, calibration and command log](#speeds-calibration-and-command-log)
 - [New versions](#new-versions)
 - [Still need help](#still-need-help)
 
@@ -85,9 +86,9 @@ You can also enter or change the user name and password later: **Settings › Ca
 
 ## Using the controls
 
-- **Circle with 4 arrows**: press once to move a tiny bit (to centre), hold to move. The middle of the circle does nothing, so a wrong click never moves the camera on air.
+- **Circle with 4 arrows**: press once to move a tiny bit (to centre: PTZ Hub reads the position back to check the camera really moved), hold to move. The middle of the circle does nothing, so a wrong click never moves the camera on air.
 - **Home** (small, under STOP) takes the camera back to its start position with the zoom all the way out: **hold it for half a second** (a bar fills up); a single click does nothing. From global keys, the OBS dock, Stream Deck and web addresses Home starts straight away, as before.
-- **Slow / Fast**: “Slow” for precise moves (USB cameras move in small regular steps), “Fast” to travel far. Zoom has its own Slow / Fast.
+- **Slow / Fast**: “Slow” for precise moves (the lowest speed the camera runs smoothly; USB cameras use small, closely spaced steps), “Fast” to travel far. Zoom has its own Slow / Fast. If Slow is too slow, jerky or too fast, adjust it in Settings › Camera (see below).
 - **STOP** (or the `Esc` and `Space` keys) stops everything, even a preset on its way.
 - **Keyboard**: arrows to move (Shift = always slow), Page Up / Page Down to zoom, `1`–`9` and `0` for presets.
 - **Grid** (button at the bottom right of the preview): rule-of-thirds lines and a crosshair at the exact centre, to see whether the person is really centred. It turns on by itself while you create or edit a preset.
@@ -95,11 +96,20 @@ You can also enter or change the user name and password later: **Settings › Ca
 
 ## Presets
 
-- **Save**: frame the shot and press **+ New preset**. PTZ Hub saves the exact position (left/right, up/down, zoom and focus).
-- **Recall**: click the thumbnail or press `1`–`9`, `0`. The camera always goes to that exact position, wherever it starts from.
+- **Save**: frame the shot and press **+ New preset**. PTZ Hub waits until the camera is still and saves the exact position (left/right, up/down, zoom and focus) and the direction you arrived from. If the camera does not report every value an error appears instead of saving half a preset: try again.
+- **Recall**: click the thumbnail or press `1`–`9`, `0`. The camera goes there one part at a time (for a wider shot it zooms out first and then moves, for a tighter one it moves first and then zooms in), always arrives from the same direction and at the end PTZ Hub reads the position back: an axis left off target is sent again. If it still does not get there, a warning says which one (for example “height (tilt) off by 37 units”).
+- Presets saved by older versions with a missing value (for example the zoom) are still recalled, but a warning suggests saving them again.
 - **Edit**: pencil on the thumbnail. Opening the editor does **not** move the camera: you can rename, reorder or delete without touching the live shot. To change the position: **Move the camera here**, adjust and **Save name and position**.
 - **Reorder**: drag the thumbnails.
 - Thumbnails update by themselves with the latest picture when you use them.
+
+## Speeds, calibration and command log
+
+**Settings › Camera** has three new parts (since 1.5.7).
+
+- **Movement**: “Slow speed”, “Fast speed” and the two zoom speeds. With VISCA cameras the number is the camera's speed (Slow starts at 3 of 24: budget PTZ heads often do not start, or move in jerks, at 1 or 2); with the others it is a percentage. “Back to automatic” returns to the calibration values or, without calibration, the safe ones. Here is also **Always arrive from the same direction** (on): against the head's mechanical play, the recall goes slightly past the point when needed and always reaches it from the same side, so the shot does not depend on where the camera starts. Recalls take half a second longer.
+- **Calibration** (VISCA and USB cameras): **Calibrate the camera** makes the camera move on its own for about a minute and a half and measures how it really moves: the speeds it runs smoothly, the smallest step, whether it accepts zoom and movement together, mechanical play and precision. It then tunes Slow, Fast, arrow clicks and recalls, and shows a summary (for example “Slow: speed 4 · Fast: 12 · recall: one axis at a time · precision ±2 units”). **Do not run it while live**: STOP, `Esc` or `Space` stop it at once. At the end the camera goes back where it was. It is also offered at the end of the first start.
+- **Command log**: the latest commands sent to the camera, the replies, warnings and the saved and read values at each recall. If something is wrong, **Copy** it and send it to us together with **Copy the report** from the calibration.
 
 ## New versions
 
@@ -107,4 +117,4 @@ PTZ Hub checks for a new version by itself (at start and every 6 hours) and show
 
 ## Still need help
 
-Open an issue on GitHub with the camera model, how it is connected (network or USB) and a photo of the message: <https://github.com/Redmango-Agency/PTZhub/issues>
+Open an issue on GitHub with the camera model, how it is connected (network or USB), a photo of the message and, if you can, the command log and the calibration report (Settings › Camera): <https://github.com/Redmango-Agency/PTZhub/issues>

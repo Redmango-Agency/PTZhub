@@ -1,7 +1,7 @@
 'use strict';
 // Centro operativo: richiami annullabili, impulsi che si fermano sempre, blocco durante la modifica
 const assert = require('assert');
-const { Hub } = require('../src/main/hub');
+const { Hub, missingAxes } = require('../src/main/hub');
 const { ViscaCamera } = require('../src/main/visca');
 const { createFakeCamera } = require('./fake-visca');
 
@@ -71,15 +71,16 @@ function makeHub(cam) {
   assert.ok(cam.log.includes('move 0 0'), cam.log.join(' | '));
   ok('impulso + richiamo non riuscito: la testa si ferma');
 
-  // 3b. passo piccolo (freccia premuta e rilasciata): impulso brevissimo alla velocità minima,
-  // poi stop; con una camera che sa fare il passo da sola (USB) passa a lei; segnale «manuale»
+  // 3b. passo piccolo (freccia premuta e rilasciata): senza passo verificato della camera (ONVIF)
+  // impulso breve alla velocità di Lento (0,01 spesso non muoveva la testa), poi stop; con una camera
+  // che sa fare il passo da sola (VISCA, USB) passa a lei; segnale «manuale»
   cam = mockCam();
   hub = makeHub(cam);
   let manual = 0;
   hub.on('manual', () => { manual += 1; });
   hub.stepMove('left');
-  assert.strictEqual(cam.log[0], 'move -0.01 0');
-  await sleep(200);
+  assert.strictEqual(cam.log[0], `move -${require('../src/shared/motion').DEFAULTS.visca.moveSlow} 0`);
+  await sleep(260);
   assert.ok(cam.log.includes('move 0 0'), cam.log.join(' | '));
   const stepCam = { ...mockCam(), steps: [], stepMove(x, y) { this.steps.push([x, y]); } };
   hub = makeHub(stepCam);
@@ -204,6 +205,34 @@ function makeHub(cam) {
   ok('VISCA occupata: dopo STOP il richiamo non riparte');
   await vcam.disconnect();
   fake.close();
+
+  // 12. richiamo fuori tolleranza e inquadrature incomplete: avviso chiaro con asse e scarto;
+  //     salvataggio di una lettura a metà rifiutato
+  {
+    const cam = {
+      ...mockCam(),
+      kind: 'visca',
+      async gotoPosition() { return { verified: true, misses: [{ axis: 'tilt', off: -37 }] }; },
+      async getPosition() { return { kind: 'visca', pan: { raw: 1, digits: 4 }, tilt: { raw: 2, digits: 4 } }; },
+    };
+    const store = {
+      settings: { camera: { host: 'x', protocol: 'visca-udp' }, recallSpeed: 0.7, moveSpeed: 0.6 },
+      presets: [
+        { id: 'p', name: 'Palco', pos: { kind: 'visca', pan: { raw: 1, digits: 4 }, tilt: { raw: 2, digits: 4 }, zoom: 5 } },
+        { id: 'q', name: 'Vecchia', pos: { kind: 'visca', pan: { raw: 1, digits: 4 }, tilt: { raw: 2, digits: 4 } } },
+      ],
+    };
+    const h = new Hub({ store, getCamera: () => cam });
+    const warns = [];
+    h.on('warn', (m) => warns.push(m));
+    assert.strictEqual((await h.recallId('p')).id, 'p');
+    assert.ok(/Palco/.test(warns[0]) && /altezza \(tilt\) fuori di 37/.test(warns[0]), warns.join(' | '));
+    await h.recallId('q');
+    assert.ok(warns.some((w) => /Vecchia/.test(w) && /zoom/.test(w) && /Risalvala/.test(w)), warns.join(' | '));
+    await assert.rejects(h.readPosition(), /manca zoom/);
+    assert.deepStrictEqual(missingAxes({ kind: 'usb', pan: 1 }, { kind: 'usb', axes: { pan: {}, tilt: {}, zoom: {} } }), ['tilt', 'zoom']);
+    ok('avvisi: asse fuori tolleranza con lo scarto, inquadratura incompleta, salvataggio a metà rifiutato');
+  }
 
   console.log(`hub: ${pass} test superati`);
   process.exit(0);

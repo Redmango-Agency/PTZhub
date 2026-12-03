@@ -126,7 +126,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
   const hub = new Hub({ store, getCamera: () => cam });
   const res = await hub.centerStep(0.25, 0, 16 / 9);
   assert.ok(res.moved && res.bucket === 0 && res.fPan === 1);
-  assert.deepStrictEqual(log, ['stop', { kind: 'usb', pan: 25 }], JSON.stringify(log));
+  assert.deepStrictEqual(log, ['stop', { kind: 'usb', pan: 25, noApproach: true }], JSON.stringify(log)); // spostamento diretto
   hub.centerLearn({ bucket: 0, pan: -1.2, tilt: null });
   hub.centerLearn({ bucket: 0, pan: 99 }); // valore assurdo: ignorato
   assert.strictEqual(saved.length, 1);
@@ -134,7 +134,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
   assert.deepStrictEqual(store.settings.centerCal[key], { pan: { 0: -1.2 }, tilt: {} });
   log.length = 0;
   await hub.centerStep(0.25, 0, 16 / 9);
-  assert.deepStrictEqual(log[1], { kind: 'usb', pan: -8 }, 'usa la taratura ricordata (verso opposto, 1,2 volte)');
+  assert.deepStrictEqual(log[1], { kind: 'usb', pan: -8, noApproach: true }, 'usa la taratura ricordata (verso opposto, 1,2 volte)');
   // camera senza posizione
   const hub2 = new Hub({ store, getCamera: () => ({ ...cam, async getPosition() { throw new Error('nessuna risposta'); } }) });
   await assert.rejects(hub2.centerStep(0.2, 0, 16 / 9), /posizione/);

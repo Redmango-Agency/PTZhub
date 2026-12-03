@@ -12,13 +12,21 @@
 // se è ancora occupata con il precedente si manda solo l'ultimo valore.
 //
 // Frecce (dalla 1.5.6): un clic = il passo assoluto più piccolo che sposta davvero la camera
-// (verificato rileggendo la posizione: se non cambia il passo cresce e il valore buono si ricorda);
-// tenuta in «Lento» = gli stessi passi minimi a ritmo regolare, quindi più lenta della velocità
-// minima della camera; «Veloce» = comando a velocità continuo, se la camera lo accetta.
+// (verificato rileggendo la posizione: se non cambia il passo cresce e il valore buono si ricorda,
+// anche nel profilo della camera); «Veloce» = comando a velocità continuo, se la camera lo accetta.
+// Lento tenuto (1.5.7): passi minimi ravvicinati e regolari (circa 4 al secondo, dalla velocità di
+// Lento), mandati senza aspettare una rilettura ogni volta, così il movimento sembra continuo e non
+// a scatti di 0,6 s; se la taratura ha visto che la velocità minima della camera è abbastanza bassa,
+// Lento usa quella (movimento del motore, fluido).
+//
+// Richiamo (1.5.7): un gruppo alla volta (zoom, poi pan/tilt o il contrario: si allarga prima di
+// spostarsi e si stringe dopo), arrivo di pan/tilt sempre dallo stesso verso (contro il gioco
+// meccanico), controllo finale di tutti gli assi e rinvio di quello fuori tolleranza.
 
 const { EventEmitter } = require('events');
 const { t } = require('../shared/i18n');
 const { analyzeCaps, quantize, classifyError } = require('../shared/uvc-caps');
+const MOTION = require('../shared/motion');
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -38,7 +46,9 @@ const TIMING = {
   resyncAfterMs: 1500, // comando manuale dopo 1,5 s senza comandi nostri: prima si rilegge la posizione vera
   kickGapMs: 250, // richiamo: pausa tra il valore «spinta» (un passo accanto) e quello giusto
   slowMaxV: 0.04, // sotto questa velocità (Lento, Maiusc) la tenuta va a passi minimi
-  slowStepMs: 600, // Lento tenuto premuto: un passo minimo ogni 0,6 s
+  // slowStepMs: cadenza dei passi di Lento tenuto; se manca si calcola dalla velocità (MOTION.usbStepCadence)
+  stillMs: 3000, // salvataggio: tempo massimo per vedere la testa ferma
+  stillGapMs: 150, // salvataggio: pausa tra le due letture che devono coincidere
   stepSettleMs: 250, // clic: dopo il passo si aspetta prima di rileggere se la camera si è mossa
   stepGrowMax: 4, // clic: quante volte al massimo il passo raddoppia se la camera non si muove
   stepIncMaxFrac: 0.02, // ... fino al 2% della corsa
@@ -104,6 +114,11 @@ class UvcCamera extends EventEmitter {
     this.relKeep = null;
     // passi minimi (clic e Lento tenuto): passo che ha davvero mosso la camera, per asse
     this.minInc = {};
+    this.goodInc = {}; // passo che ha mosso davvero la camera (già comunicato al profilo)
+    this.profile = opts.profile || null;
+    this.lastDir = { pan: 0, tilt: 0 }; // verso dell'ultimo movimento, salvato con l'inquadratura
+    this.slowV = 0;
+    this.slowRel = false;
     this.slowTok = null; // tenuta in Lento in corso (gettone: cambia per fermarla)
     this.slowDir = null;
     this.lastStepAt = 0;
@@ -121,6 +136,8 @@ class UvcCamera extends EventEmitter {
     this.link.on('gone', this._onGone);
     this.link.on('devicechange', this._onDeviceChange);
   }
+
+  setProfile(p) { this.profile = p || null; this.minInc = {}; this.goodInc = {}; }
 
   _setState(state, detail = '', code = '') {
     if (state === this.state && detail === this.detail && code === this.code) return;
@@ -239,8 +256,10 @@ class UvcCamera extends EventEmitter {
 
   // ---- invio dei valori ----------------------------------------------------
 
-  _send(values) {
+  // quiet: incrementi del movimento continuo (25 al secondo) che non vanno nel registro comandi
+  _send(values, quiet = false) {
     if (!this.ready) return;
+    if (!quiet) this.emit('trace', '→', JSON.stringify(values));
     this.queue = { ...(this.queue || {}), ...values };
     for (const k of Object.keys(values)) if (k !== 'focusMode') this.last[k] = values[k];
     this.lastSendAt = Date.now();
@@ -341,7 +360,9 @@ class UvcCamera extends EventEmitter {
     step('tilt', this.vel.y);
     step('zoom', this.vel.z);
     step('focusDistance', this.vel.f);
-    if (Object.keys(out).length) this._send(this._withPair(out));
+    if (this.vel.x) this.lastDir.pan = Math.sign(this.vel.x);
+    if (this.vel.y) this.lastDir.tilt = Math.sign(this.vel.y);
+    if (Object.keys(out).length) this._send(this._withPair(out), true);
   }
 
   // un comando manuale prende il posto di un richiamo o di Home in corso
@@ -403,6 +424,7 @@ class UvcCamera extends EventEmitter {
       this.vel.x = 0;
       this.vel.y = 0;
       if (!this.slowTok) this._interrupt();
+      this.slowV = Math.max(Math.abs(x), Math.abs(y));
       this._slowStart(Math.sign(x), Math.sign(y));
       this._kick();
       return;
@@ -450,7 +472,17 @@ class UvcCamera extends EventEmitter {
   _minInc(k) {
     const a = this.axes[k];
     if (num(this.minInc[k])) return this.minInc[k];
+    const p = this.profile && this.profile.step;
+    if (p && num(p[k]) && p[k] > 0) return p[k];
     return Math.max(a.step || 0, (a.max - a.min) / 1000);
+  }
+
+  // il passo ha mosso la camera: si ricorda (anche nel profilo, una volta)
+  _goodStep(k, inc) {
+    this.minInc[k] = inc;
+    if (this.goodInc[k] === inc) return;
+    this.goodInc[k] = inc;
+    this.emit('learn', { step: { [k]: inc } });
   }
 
   // Un passo minimo verso dx, dy (segni). Si legge la posizione prima e dopo: se la camera non
@@ -480,7 +512,10 @@ class UvcCamera extends EventEmitter {
     }
     for (let tries = 0; dirs.length; tries += 1) {
       const out = {};
+      const used = {};
       for (const [k, v] of dirs) {
+        used[k] = this._minInc(k);
+        this.lastDir[k] = Math.sign(v);
         const a = this.axes[k];
         const base = num(this.last[k]) ? this.last[k] : (num(this.pos[k]) ? this.pos[k] : (a.min + a.max) / 2);
         const q = quantize(a, base + Math.sign(v) * this._minInc(k));
@@ -503,6 +538,7 @@ class UvcCamera extends EventEmitter {
       for (const k of Object.keys(out)) {
         if (num(st[k])) { this.pos[k] = st[k]; this.last[k] = quantize(this.axes[k], st[k]); }
       }
+      for (const k of Object.keys(out)) if (!stuck.includes(k)) this._goodStep(k, used[k]);
       if (!stuck.length) return;
       for (const k of stuck) {
         const a = this.axes[k];
@@ -519,29 +555,72 @@ class UvcCamera extends EventEmitter {
 
   // ---- Lento tenuto premuto: passi minimi a ritmo regolare ------------------
 
+  // cadenza dei passi di Lento: dalla taratura, dai tempi del driver o dalla velocità di Lento
+  _slowCadence() {
+    const p = this.profile && this.profile.usb;
+    if (p && num(p.stepMs)) return p.stepMs;
+    if (num(this.tm.slowStepMs)) return this.tm.slowStepMs;
+    return MOTION.usbStepCadence(this.slowV);
+  }
+
   _slowStart(sx, sy) {
     this.slowDir = { x: sx, y: sy };
+    // la taratura ha visto che la velocità minima della camera è abbastanza bassa: si usa quella
+    if (this._relOn() && this.profile && this.profile.usb && this.profile.usb.slowMode === 'speed') {
+      this.slowRel = true;
+      this.slowTok = this.slowTok || {};
+      if (sx) this.lastDir.pan = sx;
+      if (sy) this.lastDir.tilt = sy;
+      const lo = (axis) => { const c = this.rel[axis]; return Math.min(Math.max(Math.abs(c.min), Math.abs(c.max)), Math.max(1, num(c.step) && c.step > 1 ? c.step : 1)); };
+      this._relDrive(sx * lo('pan'), sy * lo('tilt'));
+      return;
+    }
     if (this.slowTok) return;
     const tok = {};
     this.slowTok = tok;
     const alive = () => this.slowTok === tok && this.ready;
     (async () => {
       while (alive()) {
-        const wait = this.lastStepAt + this.tm.slowStepMs - Date.now();
+        const wait = this.lastStepAt + this._slowCadence() - Date.now();
         if (wait > 0) {
           // eslint-disable-next-line no-await-in-loop
-          await sleep(Math.min(wait, this.tm.slowStepMs));
+          await sleep(Math.min(wait, 1000));
           continue;
         }
         this.lastStepAt = Date.now();
         const { x, y } = this.slowDir;
-        // eslint-disable-next-line no-await-in-loop
-        try { await this._stepOnce(x, y, alive); } catch (_) { /* camera persa: ci pensa _lost */ }
+        const known = [['pan', x], ['tilt', y]].every(([k, v]) => !v || !this.axes[k] || num(this.goodInc[k]) || num(this.minInc[k]));
+        try {
+          // primo passo verificato (trova il passo buono), poi passi mandati a ritmo regolare
+          // eslint-disable-next-line no-await-in-loop
+          if (known) await this._stepFast(x, y, alive); else await this._stepOnce(x, y, alive);
+        } catch (_) { /* camera persa: ci pensa _lost */ }
       }
     })();
   }
 
+  // un passo minimo senza rileggere la posizione (Lento tenuto, passo già noto)
+  async _stepFast(dx, dy, alive) {
+    if (!alive()) return;
+    const out = {};
+    for (const [k, v] of [['pan', dx], ['tilt', dy]]) {
+      const a = this.axes[k];
+      if (!a || !v) continue;
+      const base = num(this.last[k]) ? this.last[k] : (num(this.pos[k]) ? this.pos[k] : (a.min + a.max) / 2);
+      const q = quantize(a, base + Math.sign(v) * this._minInc(k));
+      this.lastDir[k] = Math.sign(v);
+      if (q !== base) { out[k] = q; this.pos[k] = q; }
+    }
+    if (!Object.keys(out).length) return;
+    this._send(this._withPair(out), true);
+    await this._idle();
+  }
+
   _slowStop() {
+    if (this.slowRel) {
+      this.slowRel = false;
+      if (this.relWant.pan || this.relWant.tilt || this.relCur.pan || this.relCur.tilt) this._relDrive(0, 0);
+    }
     this.slowTok = null;
     this.slowDir = null;
   }
@@ -625,6 +704,9 @@ class UvcCamera extends EventEmitter {
 
   _relDrive(pan, tilt) {
     this.relWant = { pan, tilt };
+    if (pan) this.lastDir.pan = Math.sign(pan);
+    if (tilt) this.lastDir.tilt = Math.sign(tilt);
+    this.emit('trace', '→', `rel pan=${pan} tilt=${tilt}`);
     const moving = !!(pan || tilt);
     clearInterval(this.relKeep);
     this.relKeep = moving ? setInterval(() => this._relFlush(true), this.tm.relKeepMs) : null;
@@ -699,22 +781,24 @@ class UvcCamera extends EventEmitter {
   //
   // Poi si controlla che la camera ci arrivi: alcune camere USB scartano un comando mentre la testa
   // si muove, quindi se la camera è ferma lontano dal punto giusto il valore si rimanda (con la spinta).
-  async _goAbsolute(target, check) {
+  // side: { pan: ±1, tilt: ±1 } = da che parte mandare la spinta (arrivo dallo stesso verso)
+  async _goAbsolute(target, check, side = null) {
     const keys = Object.keys(target);
     if (!keys.length) return;
     check();
     if (this.relCur.pan || this.relCur.tilt || this.relBusy) await this._relHalt();
     await this._idle(); // prima finisce quello che era già partito
     check();
-    const tol = (k) => {
-      const a = this.axes[k];
-      return Math.max(a.step || 0, (a.max - a.min) * 0.002, 1e-6);
-    };
+    const tol = (k) => this._tolOf(k);
     const near = (v, k) => num(v) && Math.abs(v - target[k]) <= tol(k);
     // valore accanto a quello giusto: un passo della griglia, verso il centro della corsa
     const kickOf = (k) => {
       const a = this.axes[k];
       const inc = a.step > 0 ? a.step : (a.max - a.min) / 1000;
+      if (side && side[k]) {
+        const v = target[k] + side[k] * inc;
+        if (v >= a.min && v <= a.max) return quantize(a, v);
+      }
       const up = target[k] + inc <= a.max && (target[k] - inc < a.min || target[k] <= (a.min + a.max) / 2);
       return quantize(a, target[k] + (up ? inc : -inc));
     };
@@ -747,12 +831,12 @@ class UvcCamera extends EventEmitter {
         // eslint-disable-next-line no-await-in-loop
         try { st = await this.link.settings(); } catch (_) { st = null; }
         check();
-        if (!st) return; // la camera non comunica la posizione
+        if (!st) return null; // la camera non comunica la posizione
         const miss = missing(st);
-        if (!miss.length) return; // arrivata (o così dice la camera)
+        if (!miss.length) return st; // arrivata (o così dice la camera)
         if (Date.now() >= deadline) {
-          this.emit('log', t('uvc.notArrived'));
-          return;
+          this.emit('trace', 'i', t('uvc.notArrived'));
+          return st;
         }
         // camera ferma ma non sul punto giusto: alcune camere USB, mentre la testa si muove,
         // scartano i valori arrivati subito dopo il primo (va in orizzontale ma non in altezza),
@@ -760,13 +844,19 @@ class UvcCamera extends EventEmitter {
         // che mancano, passando dal valore accanto.
         if (prev && sameAs(st, prev) && resent < this.tm.maxResend && Date.now() - resentAt >= this.tm.resendGapMs) {
           const k = miss[resent % miss.length];
+          // a turno con e senza spinta, con una pausa che cresce: se la camera scarta il valore giusto
+          // perché è ancora in viaggio verso quello «accanto», il tentativo dopo lo manda da solo
+          const withKick = Math.floor(resent / miss.length) % 2 === 0;
+          const gap = this.tm.kickGapMs * (1 + resent);
           resent += 1;
-          this._send({ [k]: kickOf(k) });
-          // eslint-disable-next-line no-await-in-loop
-          await this._idle();
-          // eslint-disable-next-line no-await-in-loop
-          await sleep(this.tm.kickGapMs);
-          check();
+          if (withKick) {
+            this._send({ [k]: kickOf(k) });
+            // eslint-disable-next-line no-await-in-loop
+            await this._idle();
+            // eslint-disable-next-line no-await-in-loop
+            await sleep(gap);
+            check();
+          }
           this._send({ [k]: target[k] });
           // eslint-disable-next-line no-await-in-loop
           await this._idle();
@@ -784,6 +874,99 @@ class UvcCamera extends EventEmitter {
       this.absMoving = false;
       for (const k of keys) this.last[k] = target[k];
     }
+  }
+
+  _tolOf(k) {
+    const a = this.axes[k];
+    const p = this.profile && this.profile.tol;
+    if (p && num(p[k])) return p[k];
+    // meno di un passo della griglia: un valore «accanto» (la spinta) non deve contare come arrivato.
+    // Se la camera si muove davvero solo a passi più grossi (passo del clic cresciuto), metà di quello.
+    const real = (k === 'pan' || k === 'tilt') && num(this.goodInc[k]) ? this.goodInc[k] * 0.5 : 0;
+    return Math.max(a.step > 0 ? a.step * 0.5 : Math.max((a.max - a.min) * 0.002, 1e-6), real);
+  }
+
+  // Arrivo dallo stesso verso: null se spento nelle Impostazioni, altrimenti di quanto si passa oltre
+  _approach() {
+    const g = typeof this.opts.getApproach === 'function' ? this.opts.getApproach() : null;
+    if (g && g.on === false) return null;
+    const b = (this.profile && this.profile.backlash) || {};
+    const out = {};
+    for (const k of ['pan', 'tilt']) {
+      const a = this.axes[k];
+      if (!a) continue;
+      out[k] = Math.max(2 * this._minInc(k), (a.max - a.min) * 0.006, 2 * (b[k] || 0));
+    }
+    return out;
+  }
+
+  // Richiamo in sequenza: un gruppo alla volta (zoom / pan-tilt), pan/tilt dallo stesso verso,
+  // controllo finale di tutti gli assi. Ritorna { verified, misses: [{ axis, off }] }.
+  async _goSeq(target, check, approach) {
+    const t0 = Date.now();
+    const pt = {};
+    for (const k of ['pan', 'tilt']) if (k in target) pt[k] = target[k];
+    const hasPt = Object.keys(pt).length > 0;
+    const hasZoom = 'zoom' in target;
+    let pre = null;
+    try { pre = await this.link.settings(); } catch (_) { pre = null; }
+    check();
+    const order = (this.profile && this.profile.recall && this.profile.recall.order) || 'auto';
+    const zoomNow = pre && num(pre.zoom) ? pre.zoom : this.last.zoom;
+    let plan;
+    if (order === 'parallel') plan = ['all'];
+    else if (order === 'zoomFirst') plan = ['zoom', 'pt'];
+    else if (order === 'moveFirst') plan = ['pt', 'zoom'];
+    else plan = hasZoom && num(zoomNow) && target.zoom < zoomNow ? ['zoom', 'pt'] : ['pt', 'zoom'];
+    const ap = approach === false ? null : this._approach();
+    if (ap && plan[0] === 'all') plan = ['pt', 'zoom'];
+    const goPt = async () => {
+      if (!hasPt) return;
+      if (ap) {
+        // prima un po' oltre dalla parte opposta al verso d'arrivo, poi sul punto: l'ultimo tratto è
+        // sempre nello stesso verso (quello del salvataggio), qualunque sia la partenza
+        const first = {};
+        for (const k of Object.keys(pt)) {
+          const dir = (approach && approach[k]) || 1;
+          first[k] = quantize(this.axes[k], pt[k] - dir * ap[k]);
+          this.lastDir[k] = dir;
+        }
+        this.emit('trace', 'i', t('uvc.approach', { pan: first.pan, tilt: first.tilt }));
+        await this._goAbsolute(first, check);
+      }
+      // la spinta (valore accanto) arriva dalla stessa parte del verso d'arrivo
+      const side = {};
+      for (const k of Object.keys(pt)) side[k] = -((approach && approach[k]) || 1);
+      await this._goAbsolute(pt, check, ap ? side : null);
+    };
+    const steps = [];
+    for (const g of plan) {
+      const s0 = Date.now();
+      if (g === 'all') await this._goAbsolute({ ...target }, check);
+      else if (g === 'pt') await goPt();
+      else if (hasZoom) await this._goAbsolute({ zoom: target.zoom }, check);
+      steps.push(`${g} ${((Date.now() - s0) / 1000).toFixed(1)} s`);
+    }
+    // controllo finale: un comando successivo può aver spostato un asse già arrivato
+    let misses = [];
+    let st = null;
+    for (let round = 0; round < 2; round += 1) {
+      try { st = await this.link.settings(); } catch (_) { st = null; }
+      check();
+      if (!st) return { verified: false, misses: [] };
+      misses = Object.keys(target).filter((k) => num(st[k]) && Math.abs(st[k] - target[k]) > this._tolOf(k))
+        .map((k) => ({ axis: k, off: Math.round((st[k] - target[k]) * 100) / 100 }));
+      if (!misses.length || round === 1) break;
+      if (misses.some((m) => m.axis === 'zoom')) await this._goAbsolute({ zoom: target.zoom }, check);
+      if (misses.some((m) => m.axis !== 'zoom')) await goPt();
+    }
+    const detail = misses.length ? misses.map((m) => `${m.axis} ${m.off > 0 ? '+' : ''}${m.off}`).join(', ') : 'ok';
+    this.emit('trace', 'i', t('uvc.recallDone', { ms: ((Date.now() - t0) / 1000).toFixed(1), steps: steps.join(' → '), detail }));
+    this.emit('trace', 'i', t('trace.savedRead', {
+      saved: Object.entries(target).map(([k, v]) => `${k} ${v}`).join(' '),
+      read: st ? Object.keys(target).map((k) => `${k} ${st[k]}`).join(' ') : '—',
+    }));
+    return { verified: true, misses };
   }
 
   // STOP durante un richiamo: la camera USB ha già ricevuto la posizione finale; se comunica dove
@@ -821,7 +1004,7 @@ class UvcCamera extends EventEmitter {
       if (a) target[k] = quantize(a, a.min <= 0 && a.max >= 0 ? 0 : (a.min + a.max) / 2);
     }
     if (this.axes.zoom) target.zoom = quantize(this.axes.zoom, this.axes.zoom.min);
-    return this._goAbsolute(target, this._checker(this.gen, null)).catch((e) => {
+    return this._goSeq(target, this._checker(this.gen, null), null).catch((e) => {
       if (!e || e.code !== 'CANCELLED') this.emit('log', e && e.message ? e.message : String(e));
     });
   }
@@ -832,8 +1015,18 @@ class UvcCamera extends EventEmitter {
     this._ensureReady();
     if (this.relCur.pan || this.relCur.tilt || this.relBusy) await this._relHalt();
     await this._idle();
+    // si aspetta che la testa sia ferma: due letture uguali di fila
     let s = null;
-    try { s = await this.link.settings(); } catch (_) { s = null; }
+    const end = Date.now() + this.tm.stillMs;
+    for (let prev = null; ;) {
+      try { s = await this.link.settings(); } catch (_) { s = null; }
+      if (!s) break;
+      if (prev && AXES.every((k) => !this.axes[k] || s[k] === prev[k])) break;
+      if (Date.now() > end) throw new Error(t('save.notStill'));
+      prev = s;
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(this.tm.stillGapMs);
+    }
     const out = { kind: 'usb' };
     for (const k of AXES) {
       const a = this.axes[k];
@@ -849,6 +1042,7 @@ class UvcCamera extends EventEmitter {
     out.focusAuto = !(manual && this.axes.focusDistance && num(dist));
     out.focus = out.focusAuto ? null : dist;
     this.focusAuto = !manual;
+    if (this.axes.pan || this.axes.tilt) out.approach = { pan: this.lastDir.pan || 1, tilt: this.lastDir.tilt || 1 };
     return out;
   }
 
@@ -863,7 +1057,8 @@ class UvcCamera extends EventEmitter {
       if (this.axes[k] && num(pos[k])) target[k] = quantize(this.axes[k], pos[k]);
     }
     if (!Object.keys(target).length) throw new Error(t('uvc.noPtz'));
-    await this._goAbsolute(target, check); // la camera USB va alla sua velocità: speed01 non serve
+    // la camera USB va alla sua velocità: speed01 non serve
+    const res = await this._goSeq(target, check, pos.noApproach ? false : (pos.approach || null));
     // fuoco alla fine, come la camera era al salvataggio. Si manda sempre: col tasto FOCUS del
     // telecomando la camera può essere passata in manuale (o in automatico) senza che PTZ Hub lo sappia
     const modes = this.axes.focusModes;
@@ -882,6 +1077,7 @@ class UvcCamera extends EventEmitter {
       this.focusAuto = true;
       await this._idle();
     }
+    return res;
   }
 
   // le camere USB non hanno memorie interne

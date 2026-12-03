@@ -293,6 +293,76 @@
               <label class="row usb-cam-only"><span class="row-label"><span data-i18n="s.usbSmooth"></span> <span class="muted" data-i18n="s.usbSmoothNote"></span></span><input type="checkbox" class="switch" id="sUsbSmooth"></label>
             </div>
           </section>
+
+          <!-- Movimento: velocità di Lento e Veloce (la Regia ha solo i due tasti) -->
+          <section class="group" id="sMotion">
+            <h2 data-i18n="mo.title"></h2>
+            <div class="list">
+              <div class="row mo-row" data-mo="moveSlow">
+                <span class="row-label two"><span data-i18n="mo.moveSlow"></span><small class="mo-from"></small></span>
+                <input type="range" class="mo-range" data-i18n-label="mo.moveSlow">
+                <span class="mo-val mono-num"></span>
+              </div>
+              <div class="row mo-row" data-mo="moveFast">
+                <span class="row-label two"><span data-i18n="mo.moveFast"></span><small class="mo-from"></small></span>
+                <input type="range" class="mo-range" data-i18n-label="mo.moveFast">
+                <span class="mo-val mono-num"></span>
+              </div>
+              <div class="row mo-row" data-mo="zoomSlow">
+                <span class="row-label two"><span data-i18n="mo.zoomSlow"></span><small class="mo-from"></small></span>
+                <input type="range" class="mo-range" data-i18n-label="mo.zoomSlow">
+                <span class="mo-val mono-num"></span>
+              </div>
+              <div class="row mo-row" data-mo="zoomFast">
+                <span class="row-label two"><span data-i18n="mo.zoomFast"></span><small class="mo-from"></small></span>
+                <input type="range" class="mo-range" data-i18n-label="mo.zoomFast">
+                <span class="mo-val mono-num"></span>
+              </div>
+              <label class="row no-onvif"><span class="row-label two"><span data-i18n="mo.approach"></span><small data-i18n="mo.approachNote"></small></span><input type="checkbox" class="switch" id="sApproach"></label>
+            </div>
+            <div class="result-line">
+              <span class="rl-text muted" data-i18n="mo.note"></span>
+              <div class="spacer"></div>
+              <button type="button" class="link-btn" id="moReset" data-i18n="mo.reset"></button>
+            </div>
+          </section>
+
+          <!-- Taratura: la camera si muove da sola per circa un minuto e mezzo -->
+          <section class="group" id="sCalib">
+            <h2 data-i18n="cal.title"></h2>
+            <p class="note cal-lead" data-i18n="cal.lead"></p>
+            <div class="list">
+              <div class="row wrap">
+                <span class="row-label two"><span id="calState"></span><small id="calSummary"></small></span>
+                <button type="button" class="btn-tool" id="calStart" data-i18n="cal.start"></button>
+              </div>
+              <div class="row cal-run" id="calRun" hidden>
+                <div class="cal-prog">
+                  <div class="cal-bar"><span id="calBar"></span></div>
+                  <span class="cal-phase" id="calPhase"></span>
+                </div>
+                <button type="button" class="btn-danger-soft" id="calStop" data-i18n="cal.stop"></button>
+              </div>
+            </div>
+            <div class="result-line" id="calTools">
+              <button type="button" class="link-btn" id="calCopy" data-i18n="cal.copy"></button>
+              <button type="button" class="link-btn" id="calSave" data-i18n="cal.save"></button>
+              <div class="spacer"></div>
+              <button type="button" class="link-btn" id="calClear" data-i18n="cal.clear"></button>
+            </div>
+            <p class="note" id="calOnvif" hidden data-i18n="cal.unsupported"></p>
+          </section>
+
+          <!-- Registro comandi: per capire a distanza cosa non va -->
+          <section class="group">
+            <h2 data-i18n="log.title"></h2>
+            <div class="list">
+              <div class="row">
+                <span class="row-label two"><span data-i18n="log.what"></span><small data-i18n="log.lead"></small></span>
+                <button type="button" class="btn-tool" id="logOpen" data-i18n="log.open"></button>
+              </div>
+            </div>
+          </section>
         </div>
 
         <!-- Anteprima video -->
@@ -661,6 +731,7 @@
             <button class="wz-tile primary" id="wzFirstPreset"><b data-i18n="w.firstPreset"></b><span data-i18n="w.firstPresetText"></span></button>
             <button class="wz-tile" id="wzObs"><b data-i18n="w.obs"></b><span data-i18n="w.obsText"></span></button>
             <button class="wz-tile" id="wzReduced"><b data-i18n="w.reduced"></b><span data-i18n="w.reducedText"></span></button>
+            <button class="wz-tile" id="wzCalib"><b data-i18n="w.calib"></b><span data-i18n="w.calibText"></span></button>
           </div>
           <div class="wz-center"><button class="btn-secondary big strong" id="wzOpen" data-i18n="w.openRegia"></button></div>
         </section>
@@ -714,6 +785,23 @@
     </div>
   </dialog>
 
+  <!-- Registro comandi -->
+  <dialog id="dlgLog" class="sheet wide">
+    <div class="sheet-head">
+      <div class="sheet-title"><h1 data-i18n="log.title"></h1></div>
+      <p class="lead small" data-i18n="log.lead"></p>
+    </div>
+    <pre class="log-box" id="logBox"></pre>
+    <div class="sheet-foot">
+      <button type="button" class="link-btn" id="logClear" data-i18n="log.clear"></button>
+      <span class="copied" id="logCopied"></span>
+      <div class="spacer"></div>
+      <button type="button" class="btn-secondary" id="logRefresh" data-i18n="log.refresh"></button>
+      <button type="button" class="btn-secondary" id="logCopy" data-i18n="log.copy"></button>
+      <button type="button" class="btn-primary" id="logDone" data-i18n="c.close"></button>
+    </div>
+  </dialog>
+
   <!-- Conferme (eliminare, nuova chiave, importare…) -->
   <dialog id="dlgConfirm" class="confirm">
     <span class="cf-icon" id="cfIcon"></span>
@@ -728,6 +816,7 @@
   <script src="../shared/i18n.js"></script>
   <script src="../shared/uvc-caps.js"></script>
   <script src="../shared/center.js"></script>
+  <script src="../shared/motion.js"></script>
   <script src="common.js"></script>
   <script src="app.js"></script>
 </body>

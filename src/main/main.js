@@ -15,6 +15,8 @@ const { UvcNativeLink, helperPath: uvcHelperPath, probeNative: uvcProbeNative } 
 const { Preview, testUrl } = require('./preview');
 const probe = require('./probe');
 const { Hub } = require('./hub');
+const { CmdLog } = require('./cmdlog');
+const MOTION = require('../shared/motion');
 const { ControlServer } = require('./control');
 const I18N = require('../shared/i18n');
 const updates = require('./updates');
@@ -112,6 +114,15 @@ function uvcExe() {
   return uvcExeCache;
 }
 
+// registro comandi (Impostazioni › Telecamera): comandi, risposte, avvisi
+const cmdlog = new CmdLog();
+
+// profilo della taratura per la camera configurata, velocità in uso e arrivo dallo stesso verso:
+// letti al momento, così una regolazione o una taratura valgono subito senza ricollegare la camera
+const camProfile = () => MOTION.profileFor(store.settings);
+const camSpeeds = () => MOTION.resolveSpeeds(store.settings);
+const camApproach = () => ({ on: store.settings.recallApproach !== 'off' });
+
 function createCamera(cfg) {
   if (cfg.protocol === 'usb') {
     // camera collegata con il cavo USB (UVC, in prova): comandi da una finestra nascosta.
@@ -126,12 +137,17 @@ function createCamera(cfg) {
       invertPan: !!cfg.invertPan,
       invertTilt: !!cfg.invertTilt,
       smooth: cfg.usbSmooth !== false, // movimento a velocità, se la camera lo accetta (Windows)
+      profile: camProfile(),
+      getSpeeds: camSpeeds,
+      getApproach: camApproach,
       link: exe ? new UvcNativeLink({ exe }) : new UvcLink(),
     });
   }
   if (!cfg.host) return null;
   const port = Number(cfg.port) || DEFAULT_PORTS[cfg.protocol] || 1259;
-  const common = { host: cfg.host.trim(), port, invertPan: !!cfg.invertPan, invertTilt: !!cfg.invertTilt };
+  const common = {
+    host: cfg.host.trim(), port, invertPan: !!cfg.invertPan, invertTilt: !!cfg.invertTilt, profile: camProfile(), getSpeeds: camSpeeds, getApproach: camApproach,
+  };
   switch (cfg.protocol) {
     case 'onvif':
       return new OnvifCamera({ ...common, user: cfg.user, pass: cfg.pass });
@@ -157,8 +173,11 @@ function startCamera() {
     send('cam:status', camStatus);
     return;
   }
-  camera.on('status', (s) => { camStatus = s; send('cam:status', s); if (hub) hub.changed(); });
-  camera.on('log', (m) => sendMain('cam:log', m));
+  camera.on('status', (s) => { camStatus = s; send('cam:status', s); if (hub) hub.changed(); cmdlog.add('i', `stato: ${s.state}${s.detail ? ` (${s.detail})` : ''}`); });
+  camera.on('log', (m) => { cmdlog.add('!', m); sendMain('cam:log', m); });
+  camera.on('trace', (dir, m) => cmdlog.add(dir, m));
+  camera.on('learn', (l) => { if (hub) hub.learn(l); });
+  cmdlog.add('i', `camera: ${store.settings.camera.protocol} ${store.settings.camera.protocol === 'usb' ? (store.settings.camera.usbLabel || '') : `${store.settings.camera.host}:${store.settings.camera.port}`}`);
   camera.connect().catch((e) => {
     camStatus = { state: 'error', detail: e.message };
     send('cam:status', camStatus);
@@ -794,12 +813,61 @@ function registerIpc() {
     }
   });
 
+  // salvataggio: testa ferma e tutti gli assi letti (altrimenti errore chiaro, niente inquadrature a metà)
   ipcMain.handle('cam:getPosition', async () => {
-    const c = requireCamera();
-    c.stopAll();
-    await new Promise((r) => setTimeout(r, 250)); // la testa si ferma prima della lettura
-    return c.getPosition();
+    requireCamera();
+    try {
+      const pos = await hub.readPosition();
+      cmdlog.add('i', `salvataggio: ${JSON.stringify(pos)}`);
+      return pos;
+    } catch (e) {
+      cmdlog.add('!', `salvataggio: ${e.message}`);
+      throw e;
+    }
   });
+
+  // ---- taratura e registro comandi (Impostazioni › Telecamera)
+  const reportFile = () => path.join(app.getPath('userData'), 'taratura-ultima.json');
+  ipcMain.handle('calib:start', async (e) => {
+    if (!fromMain(e)) throw new Error(t('api.badCommand'));
+    requireCamera();
+    cmdlog.add('i', 'taratura: inizio');
+    const r = await hub.calibrate((f, text) => sendMain('calib:progress', { f, text }));
+    if (r.cancelled) {
+      cmdlog.add('i', 'taratura: interrotta');
+      return { cancelled: true };
+    }
+    const full = {
+      app: APP_TITLE, version: APP_VERSION, platform: process.platform, camera: { ...store.settings.camera, pass: undefined, user: undefined }, profile: r.profile, report: r.report,
+    };
+    try { fs.writeFileSync(reportFile(), JSON.stringify(full, null, 2)); } catch (_) { /* resta il profilo */ }
+    cmdlog.add('i', `taratura: finita ${JSON.stringify(r.profile.summary)}`);
+    send('settings:changed', store.settings);
+    return { profile: r.profile };
+  });
+  ipcMain.handle('calib:report', () => {
+    try { return fs.readFileSync(reportFile(), 'utf8'); } catch (_) { return null; }
+  });
+  ipcMain.handle('calib:saveReport', async () => {
+    let text;
+    try { text = fs.readFileSync(reportFile(), 'utf8'); } catch (_) { return null; }
+    const r = await dialog.showSaveDialog(win, {
+      title: t('cal.saveTitle'),
+      defaultPath: path.join(app.getPath('documents'), `ptz-hub-taratura-${new Date().toISOString().slice(0, 10)}.json`),
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, text);
+    return r.filePath;
+  });
+  ipcMain.handle('calib:clear', () => {
+    store.saveSettings({ camProfiles: { [MOTION.camKey(store.settings.camera)]: null } });
+    if (camera && typeof camera.setProfile === 'function') camera.setProfile(null);
+    send('settings:changed', store.settings);
+    return store.settings;
+  });
+  ipcMain.handle('diag:log', () => cmdlog.text());
+  ipcMain.handle('diag:clear', () => { cmdlog.clear(); return true; });
   // «Centra qui»: solo dalla finestra principale (anteprima), un passo alla volta
   ipcMain.handle('cam:centerStep', (e, ox, oy, aspect) => {
     if (!fromMain(e)) throw new Error(t('api.badCommand'));
@@ -987,6 +1055,8 @@ app.whenReady().then(() => {
   hub.on('active', (id) => send('preset:active', id));
   hub.on('stopped', () => send('hotkey', { type: 'stop' }));
   hub.on('manual', () => send('cam:manual')); // comandi manuali da fuori: la miniatura non va aggiornata
+  // richiamo arrivato fuori tolleranza o inquadratura incompleta: avviso nella Regia e nel registro
+  hub.on('warn', (m) => { cmdlog.add('!', m); sendMain('cam:log', m); });
   control = new ControlServer(hub, { app: APP_TITLE, version: APP_VERSION });
   control.on('status', (st) => { apiStatus = st; sendMain('api:status', st); });
   registerIpc();

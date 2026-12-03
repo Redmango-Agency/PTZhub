@@ -508,8 +508,7 @@ class OnvifCamera extends EventEmitter {
     this.focus(0);
   }
 
-  async getPosition() {
-    await this._waitIdle();
+  async _status() {
     const r = await this.c.ptz(`<tptz:GetStatus>${this.c.pt()}</tptz:GetStatus>`);
     const pos = section(r, 'Position');
     if (!pos) throw new Error(t('onvif.noPosition'));
@@ -522,17 +521,84 @@ class OnvifCamera extends EventEmitter {
     return { kind: 'onvif', x, y, zoom: Number.isNaN(zoom) ? null : zoom };
   }
 
+  // Salvataggio: si aspetta che la testa sia ferma (due letture uguali di fila, al massimo 3 s)
+  async getPosition() {
+    await this._waitIdle();
+    let prev = null;
+    const end = Date.now() + 3000;
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      const p = await this._status();
+      if (prev && Math.abs(p.x - prev.x) < 0.001 && Math.abs(p.y - prev.y) < 0.001 && Math.abs((p.zoom || 0) - (prev.zoom || 0)) < 0.002) return p;
+      if (Date.now() > end) throw new Error(t('save.notStill'));
+      prev = p;
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(150);
+    }
+  }
+
+  // Richiamo verificato (1.5.7): dopo AbsoluteMove si rilegge la posizione finché la testa è ferma;
+  // se si è fermata lontano dal punto si rimanda (al massimo 2 volte) e si dice quale asse manca.
+  // Se la camera non risponde a GetStatus si resta al comando semplice di prima.
   async gotoPosition(pos, speed01 = 1, cancelled = null) {
     if (!pos || pos.kind !== 'onvif') throw new Error(t('onvif.incompatible'));
     // uno stop ancora in coda non deve interrompere il richiamo
     await this._waitIdle();
     // ma se nel frattempo è arrivato STOP (o un altro comando) il richiamo non parte più
-    if (cancelled && cancelled()) throw cancelledError();
+    const check = () => { if (cancelled && cancelled()) throw cancelledError(); };
+    check();
     const s = clamp(speed01, 0.05, 1).toFixed(2);
     const zoomPart = pos.zoom == null ? '' : `<tt:Zoom x="${pos.zoom}"/>`;
     const zoomSpeed = pos.zoom == null ? '' : '<tt:Zoom x="1"/>';
-    await this.c.ptz(`<tptz:AbsoluteMove>${this.c.pt()}<tptz:Position><tt:PanTilt x="${pos.x}" y="${pos.y}"/>${zoomPart}</tptz:Position>`
-      + `<tptz:Speed><tt:PanTilt x="${s}" y="${s}"/>${zoomSpeed}</tptz:Speed></tptz:AbsoluteMove>`);
+    const send = () => {
+      this.emit('trace', '→', `AbsoluteMove x=${pos.x} y=${pos.y}${pos.zoom == null ? '' : ` zoom=${pos.zoom}`}`);
+      return this.c.ptz(`<tptz:AbsoluteMove>${this.c.pt()}<tptz:Position><tt:PanTilt x="${pos.x}" y="${pos.y}"/>${zoomPart}</tptz:Position>`
+        + `<tptz:Speed><tt:PanTilt x="${s}" y="${s}"/>${zoomSpeed}</tptz:Speed></tptz:AbsoluteMove>`);
+    };
+    await send();
+    const tm = this.tm || {};
+    const tol = { x: 0.005, y: 0.005, zoom: 0.01 };
+    const axes = pos.zoom == null ? ['x', 'y'] : ['x', 'y', 'zoom'];
+    const miss = (r) => axes.filter((k) => r[k] != null && Math.abs(r[k] - pos[k]) > tol[k]);
+    const deadline = Date.now() + (tm.confirmMs || 12000);
+    let prev = null;
+    let resent = 0;
+    let sentAt = Date.now();
+    let r = null;
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(tm.pollMs || 200);
+      check();
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        r = await this._status();
+      } catch (_) {
+        return { verified: false, misses: [] }; // la camera non dice dove si trova
+      }
+      check();
+      // ferma = due letture quasi uguali (alcune camere danno numeri che oscillano all'ultima cifra)
+      const still = prev && axes.every((k) => r[k] == null || Math.abs(r[k] - prev[k]) <= tol[k] / 4);
+      prev = r;
+      const m = miss(r);
+      if (still && !m.length) break;
+      if (Date.now() > deadline) break;
+      if (still && m.length && Date.now() - sentAt > (tm.startGraceMs || 700)) {
+        if (resent >= 2) break;
+        resent += 1;
+        // eslint-disable-next-line no-await-in-loop
+        await send();
+        sentAt = Date.now();
+        prev = null;
+      }
+    }
+    const AX = { x: 'pan', y: 'tilt', zoom: 'zoom' };
+    const misses = r ? miss(r).map((k) => ({ axis: AX[k], off: Math.round((r[k] - pos[k]) * 1000) / 1000 })) : [];
+    this.emit('trace', 'i', t('onvif.recallDone', { detail: misses.length ? misses.map((x) => `${x.axis} ${x.off}`).join(', ') : 'ok' }));
+    this.emit('trace', 'i', t('trace.savedRead', {
+      saved: `x ${pos.x} y ${pos.y} zoom ${pos.zoom == null ? '—' : pos.zoom}`,
+      read: r ? `x ${r.x} y ${r.y} zoom ${r.zoom == null ? '—' : r.zoom}` : '—',
+    }));
+    return { verified: true, misses };
   }
 
   async saveSlot(n) {

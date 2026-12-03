@@ -28,6 +28,13 @@ contextBridge.exposeInMainWorld('ptz', {
   copy: (text) => ipcRenderer.invoke('app:copy', text),
   saveSlot: (n) => ipcRenderer.invoke('cam:saveSlot', n),
   recallSlot: (n) => ipcRenderer.invoke('cam:recallSlot', n),
+  // taratura (la camera si muove) e registro comandi
+  calibrate: () => ipcRenderer.invoke('calib:start'),
+  calibReport: () => ipcRenderer.invoke('calib:report'),
+  calibSaveReport: () => ipcRenderer.invoke('calib:saveReport'),
+  calibClear: () => ipcRenderer.invoke('calib:clear'),
+  cmdLog: () => ipcRenderer.invoke('diag:log'),
+  cmdLogClear: () => ipcRenderer.invoke('diag:clear'),
 
   discover: () => ipcRenderer.invoke('detect:discover'),
   uvcProbe: (label) => ipcRenderer.invoke('uvc:probe', label),
@@ -65,4 +72,5 @@ contextBridge.exposeInMainWorld('ptz', {
   onMaximized: on('win:maximized'),
   onCamApps: on('camapps:changed'),
   onCamManual: on('cam:manual'),
+  onCalibProgress: on('calib:progress'),
 });

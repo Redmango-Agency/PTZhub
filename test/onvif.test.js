@@ -54,8 +54,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   cam.move(1, 1);
   cam.move(0, 0);
   await cam.gotoPosition({ kind: 'onvif', x: 0.1, y: 0.2, zoom: 0.3 }, 1);
-  assert.strictEqual(state.calls[state.calls.length - 1], 'AbsoluteMove', `ordine: ${state.calls}`);
+  // (dalla 1.5.7 dopo AbsoluteMove si rilegge la posizione con GetStatus finché la testa è ferma)
+  const moves = state.calls.filter((c) => c !== 'GetStatus');
+  assert.strictEqual(moves[moves.length - 1], 'AbsoluteMove', `ordine: ${state.calls}`);
+  assert.ok(state.calls.indexOf('Stop') < state.calls.indexOf('AbsoluteMove'), `ordine: ${state.calls}`);
   assert.ok(/Timeout/.test('Timeout'));
+  // richiamo verificato: arrivata = nessun asse mancante; altezza bloccata = avviso con l'asse
+  cam.tm = { pollMs: 40, startGraceMs: 100 };
+  let rr = await cam.gotoPosition({ kind: 'onvif', x: -0.2, y: 0.1, zoom: 0.5 }, 1);
+  assert.ok(rr.verified && rr.misses.length === 0, JSON.stringify(rr));
+  state.tiltStuck = true;
+  state.calls = [];
+  rr = await cam.gotoPosition({ kind: 'onvif', x: 0.3, y: 0.6, zoom: 0.2 }, 1);
+  state.tiltStuck = false;
+  assert.ok(rr.misses.length === 1 && rr.misses[0].axis === 'tilt', JSON.stringify(rr));
+  assert.strictEqual(state.calls.filter((c) => c === 'AbsoluteMove').length, 3, `rimandato 2 volte: ${state.calls}`);
+  const still = await cam.getPosition();
+  assert.strictEqual(still.x, 0.3);
 
   const pr = await probeOnvif('127.0.0.1', { user: USER, pass: PASS, ports: [18080] });
   assert.ok(pr.ok && pr.ptz && pr.position, JSON.stringify(pr));

@@ -4,6 +4,22 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 
 ## [Non ancora pubblicata]
 
+## [1.5.7] — 2026-12-03
+
+### Corretto
+- **Le inquadrature tornano nello stesso punto, da qualunque posizione parta la camera** (VISCA, USB e ONVIF). Prima pan/tilt, zoom e fuoco partivano quasi insieme: molte PTZ economiche scartano un comando mentre la testa si muove (o interrompono il movimento in corso), quindi a volte lo zoom restava sbagliato o la camera arrivava più bassa o più a destra. Ora il richiamo manda un pezzo alla volta e aspetta che la camera sia davvero arrivata e ferma (rileggendo la posizione): se l'inquadratura è più larga prima allarga lo zoom e poi si sposta, se è più stretta prima si sposta e poi stringe. Alla fine rilegge tutti gli assi e rimanda quello rimasto fuori.
+- **Gioco meccanico**: pan e tilt arrivano sempre dallo stesso verso (quello da cui eri arrivato quando hai salvato), passando un po' oltre il punto solo quando serve. Così lo stesso valore inquadra lo stesso punto anche sulle teste con un po' di gioco negli ingranaggi. Si può spegnere in Impostazioni › Telecamera › Movimento («Arrivo sempre dallo stesso verso»).
+- **«Lento» che non partiva o andava a scatti con le camere VISCA**: era la velocità 1 su 24, troppo bassa per le teste economiche. Ora parte da 3 (Veloce da 12, zoom 2 e 5), si può regolare e la taratura trova la più bassa che la tua camera fa in modo regolare.
+- **«Lento» a scatti con le camere USB**: era un passo ogni 0,6 secondi. Ora sono passi minimi ravvicinati e regolari (circa 4 al secondo), oppure la velocità minima della camera se la taratura vede che è abbastanza bassa.
+- **Clic sulle frecce con le camere VISCA**: era un impulso brevissimo alla velocità minima, che spesso non muoveva la testa. Ora è un piccolo spostamento verificato rileggendo la posizione: se la camera non si muove il passo cresce, e quello buono si ricorda.
+- **Salvataggio**: PTZ Hub aspetta che la camera sia ferma prima di leggere la posizione e controlla di avere tutti i valori (destra/sinistra, altezza, zoom); se ne manca uno compare un errore invece di salvare un'inquadratura a metà.
+
+### Aggiunto
+- **Avviso quando l'inquadratura non arriva esatta**: se dopo i tentativi un asse resta fuori, la Regia lo dice con l'asse e lo scarto («altezza (tilt) fuori di 37 unità»), invece di tacere. Anche le inquadrature vecchie a cui manca un valore si richiamano, con un avviso che propone di risalvarle.
+- **Taratura della telecamera** (VISCA e USB), in Impostazioni › Telecamera e proposta alla fine del primo avvio: la camera si muove da sola per circa un minuto e mezzo (non farla in diretta: STOP, Esc o Spazio la fermano subito) e PTZ Hub misura velocità vere, passo minimo, se la camera accetta zoom e movimento insieme, gioco meccanico e precisione. Il risultato regola Lento, Veloce, clic delle frecce e richiamo; un riepilogo lo mostra e il rapporto completo si può copiare o salvare su file per mandarcelo. Alla fine la camera torna dov'era.
+- **Velocità di Lento e Veloce regolabili** in Impostazioni › Telecamera › Movimento (anche per lo zoom). In Regia restano i due tasti Lento / Veloce.
+- **Registro comandi** (Impostazioni › Telecamera): ultimi comandi mandati alla camera, risposte, avvisi, e a ogni richiamo i valori salvati e quelli letti. Si copia con un clic per mandarcelo.
+
 ## [1.5.6] — 2026-11-12
 
 ### Aggiunto
@@ -128,7 +144,8 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Inquadrature con editor dedicato, salvate per ogni account Windows, con esportazione e importazione.
 - Ricerca automatica della telecamera e del flusso video, installer per Windows.
 
-[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.6...HEAD
+[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.7...HEAD
+[1.5.7]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.7
 [1.5.6]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.6
 [1.5.5]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.5
 [1.5.4]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.4

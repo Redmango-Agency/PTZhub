@@ -77,7 +77,8 @@ async function runMode(mode, port, panDigits) {
     await cam.gotoPosition(target, 1);
     await sleep(100);
     const p = await cam.getPosition();
-    assert.ok(fake.state.rejected > 0, 'la camera simulata ha rifiutato almeno un comando (buffer pieno)');
+    // (dalla 1.5.7 il richiamo aspetta l'arrivo prima di mandare il resto: i rifiuti «buffer pieno»
+    // sono rari, ma se arrivano il comando si ritenta comunque)
     assert.strictEqual(p.focusAuto, false, 'fuoco manuale applicato');
     assert.strictEqual(p.focus, 0x0777, 'posizione fuoco applicata dopo il nuovo tentativo');
     assert.strictEqual(p.zoom, 0x2000);

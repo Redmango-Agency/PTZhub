@@ -657,8 +657,26 @@ body.settings-open .tb-stop { display: inline-flex; }
 
 /* ---------------------------------------------------------------- camera USB (UVC, in prova) */
 /* Impostazioni › Telecamera: con «USB» si vedono solo le righe che servono */
-.s-panel.usb-mode .net-only, .s-panel:not(.usb-mode) .usb-cam-only { display: none !important; }
+.s-panel.usb-mode .net-only, .s-panel:not(.usb-mode) .usb-cam-only, .s-panel.onvif-mode .no-onvif { display: none !important; }
 .tag.warn { background: var(--orange-soft); color: var(--orange-ink); }
 .wz-usb { display: flex; flex-direction: column; gap: 10px; }
 .wz-usb .note { margin: 0 2px; }
 .wz-check-note { font-size: 12.5px; color: var(--text-2); line-height: 1.4; }
+
+/* ---- Movimento, taratura e registro comandi (Impostazioni › Telecamera) ---- */
+.mo-row .mo-range { flex: 1 1 160px; max-width: 260px; }
+.mo-row .mo-val { min-width: 64px; text-align: right; color: var(--text-2); font-size: 13px; }
+.mo-from { color: var(--muted); }
+.mo-from.manual { color: var(--blue-ink); }
+.cal-lead { margin: -2px 4px 8px; }
+.cal-run { gap: 16px; }
+.cal-prog { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cal-bar { height: 6px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.cal-bar span { display: block; height: 100%; width: 0; background: var(--blue); border-radius: 3px; transition: width .3s ease; }
+.cal-phase { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#calTools { gap: 14px; }
+.log-box {
+  margin: 0 20px; padding: 12px 14px; height: min(52vh, 460px); overflow: auto; background: var(--fill);
+  border: 1px solid var(--line); border-radius: 12px; font: 12px/1.5 var(--mono); color: var(--text-2);
+  white-space: pre-wrap; word-break: break-all; user-select: text;
+}

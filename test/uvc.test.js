@@ -82,12 +82,26 @@ class FakeLink extends EventEmitter {
       this.applied.push({ ...v, dropped: true });
       return this.track.getSettings();
     }
+    // camera che si muove per busyMs dopo un comando di posizione e intanto scarta gli altri;
+    // gioco meccanico (backlash): dove guarda davvero resta indietro nel verso dell'ultimo movimento
+    const posKeys = Object.keys(v).filter((k) => ['pan', 'tilt', 'zoom'].includes(k));
+    if (this.busyMs && this.track && posKeys.length) {
+      if (Date.now() < (this.busyUntil || 0)) {
+        this.applied.push({ ...v, dropped: true, at: Date.now() });
+        return this.track.getSettings();
+      }
+      this.busyUntil = Date.now() + this.busyMs;
+    }
+    if (this.track) {
+      this.dir = this.dir || { pan: 1, tilt: 1 };
+      for (const k of ['pan', 'tilt']) if (typeof v[k] === 'number' && v[k] !== this.track.cur[k]) this.dir[k] = Math.sign(v[k] - this.track.cur[k]);
+    }
     this.inflight += 1;
     this.maxInflight = Math.max(this.maxInflight, this.inflight);
     try {
       if (this.applyDelay) await sleep(this.applyDelay);
       if (!this.track) { const e = new Error('no track'); e.name = 'NotFoundError'; throw e; }
-      this.applied.push({ ...v });
+      this.applied.push({ ...v, at: Date.now() });
       await this.track.applyConstraints({ advanced: [v] });
       return this.track.getSettings();
     } finally {
@@ -102,6 +116,13 @@ class FakeLink extends EventEmitter {
   destroy() { this.destroyed = true; }
 
   get cur() { return this.track ? this.track.cur : null; }
+
+  // dove guarda davvero la camera con il gioco meccanico
+  view() {
+    const b = this.backlash || 0;
+    const d = this.dir || { pan: 1, tilt: 1 };
+    return { pan: this.track.cur.pan - (b / 2) * d.pan, tilt: this.track.cur.tilt - (b / 2) * d.tilt };
+  }
 }
 
 const PTZ_CAPS = {
@@ -119,7 +140,8 @@ const TIMING = { tickMs: 10, ptFullS: 0.5, zoomFullS: 0.5, focusFullS: 0.5, retr
 
 async function makeCam(linkOpts, camOpts = {}) {
   const link = new FakeLink(linkOpts);
-  const cam = new UvcCamera({ deviceId: 'cam-1', label: 'Camera finta', link, timing: TIMING, ...camOpts });
+  // arrivo dallo stesso verso spento qui (conta i comandi); provato a parte nella prova 17
+  const cam = new UvcCamera({ deviceId: 'cam-1', label: 'Camera finta', link, timing: TIMING, getApproach: () => ({ on: false }), ...camOpts });
   const statuses = [];
   const logs = [];
   cam.on('status', (s) => statuses.push(s));
@@ -234,7 +256,7 @@ const onGrid = (v, min, step) => Math.abs(((v - min) / step) - Math.round((v - m
   await cam.gotoPosition({ kind: 'usb', pan: 50, tilt: 20, zoom: 250 }, 1);
   assert.deepStrictEqual([link.cur.pan, link.cur.tilt, link.cur.zoom], [50, 20, 250], JSON.stringify(link.applied.slice(before)));
   const resends = link.applied.slice(before + 1);
-  assert.ok(resends.every((v) => Object.keys(v).filter((k) => k !== 'dropped').length === 1), `rinvii di un asse alla volta: ${JSON.stringify(resends)}`);
+  assert.ok(resends.every((v) => Object.keys(v).filter((k) => k !== 'dropped' && k !== 'at').length === 1), `rinvii di un asse alla volta: ${JSON.stringify(resends)}`);
   // camera che di un comando con più assi prende solo il primo (la Tenveo: va in orizzontale, non in altezza)
   link.firstOnly = true;
   before = link.applied.length;
@@ -339,7 +361,7 @@ const onGrid = (v, min, step) => Math.abs(((v - min) / step) - Math.round((v - m
   await sleep(100);
   cam.zoom(0);
   assert.ok(link.cur.zoom > 0);
-  assert.ok(link.applied.every((v) => Object.keys(v).join() === 'zoom'), 'solo valori di zoom');
+  assert.ok(link.applied.every((v) => Object.keys(v).filter((k) => k !== 'at').join() === 'zoom'), 'solo valori di zoom');
   const pz = await cam.getPosition();
   assert.deepStrictEqual(Object.keys(pz).filter((k) => ['pan', 'tilt', 'zoom'].includes(k)), ['zoom']);
   await cam.gotoPosition({ kind: 'usb', pan: 10, tilt: 10, zoom: 30 }, 1);
@@ -431,12 +453,12 @@ const onGrid = (v, min, step) => Math.abs(((v - min) / step) - Math.round((v - m
     link.applied = [];
     await cam.stepMove(1, 0);
     await cam._idle();
-    assert.deepStrictEqual(link.applied[0], { pan: 61, tilt: -20 }, `passo dalla posizione vera, tilt fermo: ${JSON.stringify(link.applied)}`);
+    assert.deepStrictEqual((({ at, ...x }) => x)(link.applied[0]), { pan: 61, tilt: -20 }, `passo dalla posizione vera, tilt fermo: ${JSON.stringify(link.applied)}`);
     assert.strictEqual(link.cur.tilt, -20, 'il tilt non si sposta');
     // un altro passo subito dopo: valgono i valori appena mandati, senza rileggere
     await cam.stepMove(1, 0);
     await cam._idle();
-    assert.deepStrictEqual(link.applied[1], { pan: 62 }, 'secondo passo: solo il pan');
+    assert.deepStrictEqual((({ at, ...x }) => x)(link.applied[1]), { pan: 62 }, 'secondo passo: solo il pan');
     // di nuovo il telecomando, poi movimento continuo verso sinistra
     await sleep(80);
     link.track.cur.pan = -40;
@@ -459,6 +481,72 @@ const onGrid = (v, min, step) => Math.abs(((v - min) / step) - Math.round((v - m
     assert.strictEqual(link.applied.length, 0, 'STOP prima della rilettura: nessun passo');
     cam.close && cam.close();
     ok('camera mossa col telecomando: si riparte dalla posizione vera, l\'altro asse non salta');
+  }
+
+  // 17. Gioco meccanico e comandi scartati mentre la testa si muove: la stessa inquadratura richiamata
+  //     da quattro partenze diverse inquadra lo stesso punto (pan, tilt, zoom entro la tolleranza);
+  //     zoom e pan/tilt mai nello stesso comando; si allarga prima e si stringe dopo
+  {
+    const { cam, link } = await makeCam({}, { getApproach: () => ({ on: true }) });
+    link.busyMs = 60;
+    link.backlash = 4;
+    // l'utente arriva sull'inquadratura muovendo verso sinistra e in basso, poi salva
+    link.track.cur = { ...link.track.cur, pan: 80, tilt: 30, zoom: 260 };
+    cam.move(-0.3, -0.3);
+    await sleep(60);
+    cam.move(0, 0);
+    await sleep(120);
+    const saved = await cam.getPosition();
+    assert.deepStrictEqual(saved.approach, { pan: -1, tilt: -1 });
+    const view0 = link.view();
+    const starts = [{ pan: -150, tilt: -25, zoom: 100 }, { pan: 160, tilt: 85, zoom: 400 }, { pan: -100, tilt: 80, zoom: 380 }, { pan: 150, tilt: -20, zoom: 120 }];
+    const views = [];
+    for (const st of starts) {
+      Object.assign(link.track.cur, st);
+      link.dir = { pan: st.pan > saved.pan ? -1 : 1, tilt: st.tilt > saved.tilt ? -1 : 1 };
+      const from = link.applied.length;
+      // eslint-disable-next-line no-await-in-loop
+      const r = await cam.gotoPosition(saved, 1);
+      assert.ok(r.misses.length === 0, JSON.stringify(r));
+      assert.deepStrictEqual([link.cur.pan, link.cur.tilt, link.cur.zoom], [saved.pan, saved.tilt, saved.zoom], `letto da ${JSON.stringify(st)}`);
+      const v = link.view();
+      views.push(`${v.pan}/${v.tilt}`);
+      assert.ok(Math.abs(v.pan - view0.pan) <= 1 && Math.abs(v.tilt - view0.tilt) <= 1, `inquadra lo stesso punto da ${JSON.stringify(st)}: ${JSON.stringify(v)} invece di ${JSON.stringify(view0)}`);
+      const sent = link.applied.slice(from).filter((x) => !x.dropped);
+      assert.ok(sent.every((x) => !('zoom' in x) || (!('pan' in x) && !('tilt' in x))), `zoom mai insieme a pan/tilt: ${JSON.stringify(sent)}`);
+      const iz = sent.findIndex((x) => 'zoom' in x);
+      const ip = sent.findIndex((x) => 'pan' in x || 'tilt' in x);
+      if (st.zoom > saved.zoom) assert.ok(iz >= 0 && iz < ip, 'allargare: prima lo zoom');
+      else assert.ok(iz > ip, 'stringere: prima lo spostamento');
+    }
+    // inquadratura di cui manca un asse: richiamo del resto, niente errore
+    const r2 = await cam.gotoPosition({ kind: 'usb', pan: 10, tilt: 5 }, 1);
+    assert.ok(r2.verified && link.cur.pan === 10 && link.cur.tilt === 5);
+    await cam.disconnect();
+    ok(`gioco meccanico + comandi scartati: da quattro partenze stesso punto (${views.join(', ')})`);
+  }
+
+  // 18. Lento tenuto: passi minimi a ritmo regolare e stretto (non uno ogni 0,6 s), stop al rilascio
+  {
+    const T = { ...TIMING };
+    delete T.slowStepMs;
+    const { cam, link } = await makeCam({}, { timing: T });
+    await sleep(50);
+    link.applied = [];
+    cam.move(0.03, 0);
+    await sleep(1300);
+    cam.move(0, 0);
+    await cam._idle();
+    const pans = link.applied.filter((x) => 'pan' in x);
+    const gaps = pans.slice(1).map((x, i) => x.at - pans[i].at);
+    assert.ok(pans.length >= 4, `passi: ${pans.length}`);
+    assert.ok(gaps.every((g) => g < 400), `ritmo regolare e stretto: ${gaps.join(', ')} ms`);
+    assert.ok(pans.every((x, i) => i === 0 || x.pan > pans[i - 1].pan), 'sempre nello stesso verso, un passo alla volta');
+    const n = link.applied.length;
+    await sleep(500);
+    assert.strictEqual(link.applied.length, n, 'fermo al rilascio');
+    await cam.disconnect();
+    ok(`Lento tenuto: ${pans.length} passi in 1,3 s, distanza ${Math.min(...gaps)}–${Math.max(...gaps)} ms`);
   }
 
   console.log(`uvc: ${pass} prove superate`);

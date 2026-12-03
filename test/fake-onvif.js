@@ -135,7 +135,8 @@ function serve(port) {
         }
         case 'AbsoluteMove': {
           const m = /<tptz:Position><tt:PanTilt x="([^"]+)" y="([^"]+)"\/><tt:Zoom x="([^"]+)"/.exec(body);
-          state.x = parseFloat(m[1]); state.y = parseFloat(m[2]); state.zoom = parseFloat(m[3]);
+          // tiltStuck: la camera non arriva in altezza (per provare l'avviso del richiamo)
+          state.x = parseFloat(m[1]); state.y = state.tiltStuck ? state.y : parseFloat(m[2]); state.zoom = parseFloat(m[3]);
           out = '<tptz:AbsoluteMoveResponse/>';
           break;
         }

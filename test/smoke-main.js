@@ -271,6 +271,43 @@ async function runMain(win, js, waitFor, result) {
   await sleep(200);
   await shot(win, '12b-impostazioni-generale-fondo');
 
+  // Telecamera › Movimento, Taratura (con la camera finta) e Registro comandi
+  await js(`document.querySelector('.s-link[data-sec="camera"]').click()`);
+  await sleep(300);
+  await js("document.querySelector('#sMotion').scrollIntoView({ block: 'start' })");
+  await sleep(300);
+  result.motionRows = await js("[...document.querySelectorAll('.mo-row')].map((r) => r.querySelector('.row-label span').textContent + ' = ' + r.querySelector('.mo-val').textContent + ' (' + r.querySelector('.mo-from').textContent + ')').join(' | ')");
+  await shot(win, '12c-movimento-taratura');
+  result.overflowMotion = await js(OVERFLOW);
+  await js("document.querySelector('#calStart').click()");
+  await sleep(400);
+  result.calConfirm = await js("document.querySelector('#dlgConfirm').open ? document.querySelector('#cfTitle').textContent + ' | ' + document.querySelector('#cfText').textContent : ''");
+  await shot(win, '12d-conferma-taratura');
+  await js("document.querySelector('#cfOk').click()");
+  await sleep(1500);
+  result.calRunning = await js("!document.querySelector('#calRun').hidden ? document.querySelector('#calPhase').textContent : ''");
+  await shot(win, '12e-taratura-in-corso');
+  await waitFor("document.querySelector('#calRun').hidden", 180000, 500);
+  await sleep(500);
+  result.calDone = await js("document.querySelector('#calState').textContent + ' | ' + document.querySelector('#calSummary').textContent");
+  result.calProfile = await js("window.ptz.init().then((s) => JSON.stringify(window.MOTION.profileFor(s.settings)))");
+  await shot(win, '12f-taratura-finita');
+  // una seconda taratura fermata con Esc: la camera si ferma, il profilo di prima resta
+  await js("document.querySelector('#calStart').click()");
+  await sleep(400);
+  await js("document.querySelector('#cfOk').click()");
+  await sleep(1500);
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true}))");
+  await waitFor("document.querySelector('#calRun').hidden", 15000, 200);
+  result.calEscStops = await js("document.querySelector('#calRun').hidden && document.body.classList.contains('settings-open')");
+  await js("document.querySelector('#logOpen').click()");
+  await sleep(500);
+  result.logLines = await js("document.querySelector('#logBox').textContent.split('\\n').length");
+  result.logSample = await js("document.querySelector('#logBox').textContent.split('\\n').filter((l) => /taratura|→|salvata/.test(l)).slice(-4).join(' || ')");
+  await shot(win, '12g-registro-comandi');
+  await js("document.querySelector('#logDone').click()");
+  await sleep(200);
+
   // importa: conferma «Importare N inquadrature?» (annullata)
   await js(`document.querySelector('.s-link[data-sec="presets"]').click()`);
   await js("document.querySelector('#btnImport').click()");
@@ -776,6 +813,22 @@ async function runUsb(win, js, waitFor, result) {
   };
   await shot(win, 'u6-impostazioni-usb');
   result.overflowSettingsUsb = await js(OVERFLOW);
+  // taratura con la camera USB finta di Chromium: parte, finisce e la camera torna dov'era
+  const cal0 = await trk();
+  await js("document.querySelector('#sCalib').scrollIntoView({ block: 'center' })");
+  await js("document.querySelector('#calStart').click()");
+  await sleep(400);
+  await js("document.querySelector('#cfOk').click()");
+  await sleep(800);
+  await waitFor("document.querySelector('#calRun').hidden", 180000, 500);
+  await sleep(500);
+  const cal1 = await trk();
+  result.calUsb = {
+    state: await js("document.querySelector('#calState').textContent + ' | ' + document.querySelector('#calSummary').textContent"),
+    toast: await js("[...document.querySelectorAll('#toasts .toast')].map((x) => x.textContent).join(' | ')"),
+    back: { before: cal0, after: cal1 },
+  };
+  await shot(win, 'u6b-taratura-usb');
   await js("document.querySelector('#btnCancelSettings').click()");
   await sleep(400);
   result.discardAsked = await js("document.querySelector('#dlgConfirm').open");

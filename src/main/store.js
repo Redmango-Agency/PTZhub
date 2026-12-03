@@ -55,6 +55,12 @@ const DEFAULT_SETTINGS = {
     mode: 'full', // full | compact | side
     side: 'right', // left | right: bordo dello schermo per le viste ridotte
   },
+  // Lento/Veloce regolati a mano per camera (frazioni 0–1, null = automatica), vedi shared/motion.js
+  motion: {},
+  // profilo misurato dalla taratura per camera (velocità, passo minimo, ordine del richiamo, precisione)
+  camProfiles: {},
+  // richiamo: pan/tilt arrivano sempre dallo stesso verso (contro il gioco meccanico): 'on' | 'off'
+  recallApproach: 'on',
   // «Centra qui»: taratura misurata per camera (fattori per asse e fascia di zoom, vedi shared/center.js)
   centerCal: {},
   bounds: null, // posizione e dimensioni della vista completa

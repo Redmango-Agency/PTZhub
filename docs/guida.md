@@ -15,6 +15,7 @@ Questa guida è per chi usa PTZ Hub per la prima volta, anche senza esperienza d
 - [Non vedo il video](#non-vedo-il-video)
 - [Usare i comandi](#usare-i-comandi)
 - [Le inquadrature](#le-inquadrature)
+- [Velocità, taratura e registro comandi](#velocità-taratura-e-registro-comandi)
 - [Nuove versioni](#nuove-versioni)
 - [Serve ancora aiuto](#serve-ancora-aiuto)
 
@@ -85,9 +86,9 @@ Puoi inserire o cambiare utente e password anche dopo: **Impostazioni › Teleca
 
 ## Usare i comandi
 
-- **Cerchio con 4 frecce**: premi una volta per spostare di pochissimo (per centrare), tieni premuto per muovere. Il centro del cerchio non fa niente, così un clic sbagliato non sposta la camera in diretta.
+- **Cerchio con 4 frecce**: premi una volta per spostare di pochissimo (per centrare: PTZ Hub controlla rileggendo la posizione che la camera si sia mossa davvero), tieni premuto per muovere. Il centro del cerchio non fa niente, così un clic sbagliato non sposta la camera in diretta.
 - **Home** (piccolo, sotto STOP) riporta la camera alla posizione di partenza con lo zoom al minimo: va **tenuto premuto mezzo secondo** (si riempie una barra); un clic da solo non fa niente. Da tastiera globale, pannello OBS, Stream Deck e indirizzi web Home parte subito, come prima.
-- **Lento / Veloce**: «Lento» per gli spostamenti precisi (con le camere USB va a piccoli passi regolari), «Veloce» per spostarsi molto. Anche lo zoom ha il suo Lento / Veloce.
+- **Lento / Veloce**: «Lento» per gli spostamenti precisi (la velocità più bassa che la camera fa in modo regolare; con le camere USB piccoli passi ravvicinati), «Veloce» per spostarsi molto. Anche lo zoom ha il suo Lento / Veloce. Se Lento è troppo lento, va a scatti o è troppo veloce, si regola in Impostazioni › Telecamera (vedi sotto).
 - **STOP** (o i tasti `Esc` e `Spazio`) ferma tutto, anche un'inquadratura in arrivo.
 - **Tastiera**: frecce per muovere (con Maiusc sempre lento), PagSu / PagGiù per lo zoom, `1`–`9` e `0` per le inquadrature.
 - **Griglia** (tasto in basso a destra sull'anteprima): linee dei terzi e mirino al centro esatto, per capire se la persona è davvero al centro. Mentre crei o modifichi un'inquadratura si accende da sola.
@@ -95,11 +96,20 @@ Puoi inserire o cambiare utente e password anche dopo: **Impostazioni › Teleca
 
 ## Le inquadrature
 
-- **Salvare**: componi l'immagine e premi **+ Nuova inquadratura**. PTZ Hub salva la posizione esatta (destra/sinistra, su/giù, zoom e fuoco).
-- **Richiamare**: clic sulla miniatura o tasti `1`–`9`, `0`. La camera va sempre in quella posizione esatta, da qualunque punto parta.
+- **Salvare**: componi l'immagine e premi **+ Nuova inquadratura**. PTZ Hub aspetta che la camera sia ferma e salva la posizione esatta (destra/sinistra, su/giù, zoom e fuoco) e il verso da cui ci sei arrivato. Se la camera non dà tutti i valori compare un errore invece di salvare un'inquadratura a metà: riprova.
+- **Richiamare**: clic sulla miniatura o tasti `1`–`9`, `0`. La camera va in quella posizione un pezzo alla volta (se l'inquadratura è più larga prima allarga lo zoom e poi si sposta, se è più stretta prima si sposta e poi stringe), arriva sempre dallo stesso verso e alla fine PTZ Hub rilegge la posizione: se un asse è rimasto fuori lo rimanda. Se non ci arriva lo stesso, un avviso dice quale (per esempio «altezza (tilt) fuori di 37 unità»).
+- Le inquadrature salvate con versioni vecchie a cui manca un valore (per esempio lo zoom) si richiamano lo stesso, ma un avviso propone di risalvarle.
 - **Modificare**: matita sulla miniatura. Aprendo la modifica la camera **non** si muove: puoi cambiare nome, ordine o eliminarla senza toccare la diretta. Per cambiare la posizione: **Porta la camera qui**, ritocca e **Salva nome e posizione**.
 - **Riordinare**: trascina le miniature.
 - Le miniature si aggiornano da sole con l'ultima immagine di quando le usi.
+
+## Velocità, taratura e registro comandi
+
+In **Impostazioni › Telecamera** ci sono tre parti nuove (dalla 1.5.7).
+
+- **Movimento**: «Velocità di Lento», «Velocità di Veloce» e le due dello zoom. Con le camere VISCA il numero è la velocità della camera (Lento parte da 3 su 24: le PTZ economiche a 1 o 2 spesso non partono o vanno a scatti), con le altre è una percentuale. «Ripristina automatiche» torna ai valori della taratura o, senza taratura, a quelli prudenti. Qui c'è anche **Arrivo sempre dallo stesso verso** (acceso): contro il gioco meccanico della testa, il richiamo passa un po' oltre il punto quando serve e ci arriva sempre dalla stessa parte, così l'inquadratura non cambia a seconda di dove parte la camera. Il richiamo dura mezzo secondo in più.
+- **Taratura** (camere VISCA e USB): **Tara la telecamera** fa muovere la camera da sola per circa un minuto e mezzo e misura come si muove davvero: le velocità che fa in modo regolare, il passo più piccolo, se accetta zoom e movimento insieme, il gioco meccanico e la precisione. Poi regola Lento, Veloce, il clic delle frecce e il richiamo, e mostra un riepilogo (per esempio «Lento: velocità 4 · Veloce: 12 · richiamo: un asse alla volta · precisione ±2 unità»). **Non farla in diretta**: STOP, `Esc` o `Spazio` la fermano subito. Alla fine la camera torna dov'era. Si propone anche alla fine del primo avvio.
+- **Registro comandi**: gli ultimi comandi mandati alla camera, le risposte, gli avvisi e i valori salvati e letti a ogni richiamo. Se qualcosa non va, **Copia** e mandacelo insieme a **Copia il rapporto** della taratura.
 
 ## Nuove versioni
 
@@ -107,4 +117,4 @@ PTZ Hub controlla da solo se c'è una versione nuova (all'avvio e ogni 6 ore) e 
 
 ## Serve ancora aiuto
 
-Apri una segnalazione su GitHub con il modello della telecamera, come è collegata (rete o USB) e una foto del messaggio: <https://github.com/Redmango-Agency/PTZhub/issues>
+Apri una segnalazione su GitHub con il modello della telecamera, come è collegata (rete o USB), una foto del messaggio e, se puoi, il registro comandi e il rapporto della taratura (Impostazioni › Telecamera): <https://github.com/Redmango-Agency/PTZhub/issues>

@@ -9,6 +9,9 @@ const dgram = require('dgram');
 const net = require('net');
 const { EventEmitter } = require('events');
 const { t } = require('../shared/i18n');
+const MOTION = require('../shared/motion');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -186,7 +189,7 @@ class ViscaTransport extends EventEmitter {
   // body: array di byte SENZA header (0x8x) e SENZA terminatore 0xFF
   send(body) {
     const payload = Buffer.from([this.header, ...body, 0xff]);
-    this.emit('tx', payload);
+    this.emit('tx', payload, false);
     this._rawSend(this._wrap(payload, 0x0100));
   }
 
@@ -216,7 +219,9 @@ class ViscaTransport extends EventEmitter {
     return p;
   }
 
-  inquire(body, timeoutMs = 900) {
+  // quiet: domanda di servizio (controllo del collegamento, letture durante un richiamo) che non va
+  // nel registro comandi, per non riempirlo
+  inquire(body, timeoutMs = 900, quiet = false) {
     const run = () => new Promise((resolve, reject) => {
       if (this.mode === 'tcp' && !this.connected) {
         reject(new Error(t('net.notConnected')));
@@ -228,11 +233,12 @@ class ViscaTransport extends EventEmitter {
       }, timeoutMs);
       this.pending = {
         timer,
+        quiet,
         resolve: (m) => { clearTimeout(timer); resolve(m); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       };
       const payload = Buffer.from([this.header, ...body, 0xff]);
-      this.emit('tx', payload);
+      this.emit('tx', payload, quiet);
       this._rawSend(this._wrap(payload, 0x0110));
     });
     // le inquiry vengono serializzate per abbinare con certezza le risposte
@@ -254,7 +260,10 @@ class ViscaTransport extends EventEmitter {
   }
 
   _onMessage(m) {
-    this.emit('rx', m);
+    const kind0 = m.length >= 3 ? m[1] & 0xf0 : 0;
+    // risposta a una domanda di servizio: fuori dal registro
+    const quiet = !!(this.pending && this.pending.quiet && ((kind0 === 0x50 && m.length > 3) || kind0 === 0x60));
+    this.emit('rx', m, quiet);
     if (m.length < 3) return;
     const kind = m[1] & 0xf0;
     if (kind === 0x40) return; // ACK
@@ -294,11 +303,36 @@ class ViscaTransport extends EventEmitter {
 const PAN_MAX = 0x18;
 const TILT_MAX = 0x14;
 
+// Comando ad anello chiuso (1.5.7): richiamo, passo fine e taratura leggono la posizione e
+// controllano che la camera ci sia arrivata davvero. Tempi e tolleranze predefiniti (senza taratura):
+const DEF = {
+  pollMs: 120, // ogni quanto si rilegge la posizione mentre la testa va
+  readTimeoutMs: 700, // risposta a una domanda di posizione durante l'attesa
+  startGraceMs: 700, // dopo un comando la testa può metterci un po' a partire: prima non si rimanda
+  stableReads: 3, // tre letture uguali di fila = la testa è ferma
+  groupTimeoutMs: 25000, // tempo massimo per un gruppo (zoom oppure pan/tilt)
+  maxResend: 3, // quante volte si rimanda un gruppo se la camera si ferma altrove (o non parte)
+  rounds: 2, // controlli finali: se un asse si è spostato dopo, si rimanda solo quello
+  tol: { pan: 4, tilt: 4, zoom: 32 }, // unità VISCA (pan/tilt ~0,3°; zoom 0,2% della corsa)
+  stepStart: 2, // passo fine: si parte da 2 unità…
+  stepMax: 256, // …e si raddoppia fino a 256 se la camera non si muove
+  stepWaitMs: 900, // passo fine: quanto si aspetta che la camera si sposti
+  pulseMs: 150, // passo fine senza lettura della posizione: impulso a velocità Lento
+  approachOver: 24, // arrivo dallo stesso verso: di quanto si passa oltre (~1,5°) se serve
+  stillMs: 3000, // salvataggio: tempo massimo per vedere la testa ferma
+};
+
+const sgn = (raw, digits) => { const full = 16 ** digits; return raw >= full / 2 ? raw - full : raw; };
+const rawOf = (v, digits) => { const full = 16 ** digits; return ((Math.round(v) % full) + full) % full; };
+
 class ViscaCamera extends EventEmitter {
+  // opts: { host, port, mode, address, invertPan, invertTilt, profile, getSpeeds, timing }
   constructor(opts) {
     super();
     this.opts = opts;
     this.kind = 'visca';
+    this.tm = { ...DEF, ...(opts.timing || {}) };
+    this.profile = opts.profile || null;
     this.t = new ViscaTransport({
       host: opts.host,
       port: opts.port,
@@ -311,6 +345,12 @@ class ViscaCamera extends EventEmitter {
     this.state = 'disconnected';
     this.healthTimer = null;
     this.failCount = 0;
+    this.gen = 0; // cambia con STOP, Home, comandi manuali e richiami: un passo o un richiamo in corso si ferma
+    this.minInc = {}; // passo fine da usare, per asse
+    this.goodInc = {}; // passo che ha mosso davvero la camera (già comunicato al profilo)
+    this.stepQueue = null;
+    this.stepGrewLogged = false;
+    this.lastDir = { pan: 0, tilt: 0 }; // verso dell'ultimo movimento (+1/−1), salvato con l'inquadratura
     this.t.on('error', (e) => this.emit('log', t('net.error', { error: e.message })));
     this.t.on('visca-error', (e) => this.emit('log', e.message));
     this.t.on('disconnected', () => this._setState('disconnected', t('net.lostRetry')));
@@ -320,7 +360,12 @@ class ViscaCamera extends EventEmitter {
       this.stopAll();
       this._health();
     });
+    // registro comandi: tutto quello che parte e arriva, tranne le domande di servizio
+    this.t.on('tx', (p, quiet) => { if (!quiet) this.emit('trace', '→', hex(p)); });
+    this.t.on('rx', (m, quiet) => { if (!quiet) this.emit('trace', '←', hex(m)); });
   }
+
+  setProfile(p) { this.profile = p || null; this.minInc = {}; this.goodInc = {}; }
 
   _setState(state, detail = '') {
     if (state === this.state && detail === this.detail) return;
@@ -338,7 +383,7 @@ class ViscaCamera extends EventEmitter {
 
   async _health() {
     try {
-      await this.t.inquire([0x09, 0x04, 0x00], 1200); // power inquiry
+      await this.t.inquire([0x09, 0x04, 0x00], 1200, true); // power inquiry
       this.failCount = 0;
       this._setState('connected', '');
     } catch (e) {
@@ -381,8 +426,15 @@ class ViscaCamera extends EventEmitter {
     }
   }
 
+  // velocità di Lento e Veloce in uso (regolazione a mano, taratura o valori prudenti)
+  _speeds() {
+    const s = typeof this.opts.getSpeeds === 'function' ? this.opts.getSpeeds() : null;
+    return s || { move: { slow: MOTION.DEFAULTS.visca.moveSlow, fast: MOTION.DEFAULTS.visca.moveFast } };
+  }
+
   // x, y in [-1, 1]. x>0 = destra, y>0 = su.
   move(x, y) {
+    if (x || y) this.gen += 1; // un comando manuale ferma un passo o un richiamo in corso
     const inv = this.opts;
     if (inv.invertPan) x = -x;
     if (inv.invertTilt) y = -y;
@@ -392,6 +444,8 @@ class ViscaCamera extends EventEmitter {
     const panDir = ps === 0 ? 0x03 : (x < 0 ? 0x01 : 0x02);
     const tiltDir = ts === 0 ? 0x03 : (y > 0 ? 0x01 : 0x02);
     const body = [0x01, 0x06, 0x01, Math.max(ps, 1), Math.max(ts, 1), panDir, tiltDir];
+    if (ps) this.lastDir.pan = x > 0 ? 1 : -1;
+    if (ts) this.lastDir.tilt = y > 0 ? 1 : -1;
     const key = body.join(',');
     if (key === this.lastDrive) return;
     this.lastDrive = key;
@@ -407,8 +461,9 @@ class ViscaCamera extends EventEmitter {
     }, 90);
   }
 
-  // z in [-1, 1]: >0 tele (zoom in), <0 wide
+  // z in [-1, 1]: >0 tele (zoom in), <0 wide. Velocità VISCA dello zoom 0–7 = |z| × 7.
   zoom(z) {
+    if (z) this.gen += 1;
     const p = clamp(Math.round(Math.abs(z) * 7), 0, 7);
     let body;
     if (Math.abs(z) < 0.01) body = [0x01, 0x04, 0x07, 0x00];
@@ -447,11 +502,14 @@ class ViscaCamera extends EventEmitter {
   }
 
   home() {
+    this.gen += 1;
     this.lastDrive = null;
     this.t.send([0x01, 0x06, 0x04]);
   }
 
   stopAll() {
+    this.gen += 1; // ferma anche un passo fine o un richiamo in corso
+    clearTimeout(this.pulseTimer);
     this.lastDrive = null;
     this.lastZoom = null;
     this.lastFocus = null;
@@ -460,7 +518,44 @@ class ViscaCamera extends EventEmitter {
     this.focus(0);
   }
 
+  // ---- letture della posizione ---------------------------------------------
+
+  // pan e tilt con il segno (complemento a due), nelle unità della camera
+  async readPT(quiet = true) {
+    const pt = await this.t.inquire([0x09, 0x06, 0x12], quiet ? this.tm.readTimeoutMs : 900, quiet);
+    const data = pt.subarray(2, pt.length - 1);
+    if (data.length !== 8 && data.length !== 9) throw new Error(t('visca.badPosition', { reply: hex(pt) }));
+    const digits = data.length - 4;
+    return { pan: sgn(fromNibbles(data.subarray(0, digits)), digits), tilt: sgn(fromNibbles(data.subarray(digits)), 4), digits };
+  }
+
+  async readZoom(quiet = true) {
+    const zr = await this.t.inquire([0x09, 0x04, 0x47], quiet ? this.tm.readTimeoutMs : 900, quiet);
+    if (zr.length !== 7) throw new Error(t('visca.badZoom', { reply: hex(zr) }));
+    return fromNibbles(zr.subarray(2, 6));
+  }
+
+  // Salvataggio: si aspetta che la testa sia ferma (due letture uguali di fila) e si leggono TUTTI
+  // gli assi; se manca qualcosa si dà errore invece di salvare un'inquadratura a metà.
   async getPosition() {
+    let prev = null;
+    const end = Date.now() + this.tm.stillMs;
+    let p;
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      p = await this._getPositionOnce();
+      if (prev && p.pan.raw === prev.pan.raw && p.tilt.raw === prev.tilt.raw && p.zoom === prev.zoom) break;
+      if (Date.now() > end) throw new Error(t('save.notStill'));
+      prev = p;
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(this.tm.pollMs);
+    }
+    // verso dell'ultimo movimento: al richiamo si arriva da lì (stesso gioco meccanico del salvataggio)
+    p.approach = { pan: this.lastDir.pan || 1, tilt: this.lastDir.tilt || 1 };
+    return p;
+  }
+
+  async _getPositionOnce() {
     const pt = await this.t.inquire([0x09, 0x06, 0x12]);
     // risposta: y0 50 [pan: 4 o 5 nibble] [tilt: 4 nibble] FF
     const data = pt.subarray(2, pt.length - 1);
@@ -490,36 +585,342 @@ class ViscaCamera extends EventEmitter {
     return { kind: 'visca', pan, tilt, zoom, focusAuto, focus };
   }
 
-  // speed01 in (0, 1]
+  // ---- comandi grezzi (taratura) --------------------------------------------
+
+  driveRaw(ps, ts, panDir, tiltDir) {
+    this.lastDrive = null;
+    this.t.send([0x01, 0x06, 0x01, clamp(ps | 0, 1, PAN_MAX), clamp(ts | 0, 1, TILT_MAX), panDir, tiltDir]);
+  }
+
+  zoomRaw(dir, p) {
+    this.lastZoom = null;
+    this.t.send([0x01, 0x04, 0x07, dir === 0 ? 0x00 : ((dir > 0 ? 0x20 : 0x30) | clamp(p | 0, 0, 7))]);
+  }
+
+  _ptBody(pan, tilt, digits, ps, ts) {
+    return [0x01, 0x06, 0x02, clamp(ps | 0, 1, PAN_MAX), clamp(ts | 0, 1, TILT_MAX),
+      ...toNibbles(rawOf(pan, digits), digits), ...toNibbles(rawOf(tilt, 4), 4)];
+  }
+
+  _zoomBody(z) { return [0x01, 0x04, 0x47, ...toNibbles(clamp(Math.round(z), 0, 0xffff), 4)]; }
+
+  // Pan/tilt con arrivo dallo stesso verso: se l'ultimo tratto andrebbe nel verso opposto a quello
+  // del salvataggio (o è troppo corto per riprendere il gioco), prima si va un po' oltre dall'altra
+  // parte e poi sul punto. Così il punto d'arrivo non dipende da dove parte la camera.
+  async _goPT(tgt, cur, check) {
+    const ap = tgt.noApproach ? null : this._approach();
+    if (ap && cur) {
+      const pre = { ...tgt };
+      let need = false;
+      for (const k of ['pan', 'tilt']) {
+        const dir = (tgt.approach && tgt.approach[k]) || 1;
+        if ((tgt[k] - cur[k]) * dir < ap[k]) { pre[k] = tgt[k] - dir * ap[k]; need = true; }
+      }
+      if (need) {
+        this.emit('trace', 'i', t('visca.approach', { pan: pre.pan, tilt: pre.tilt }));
+        await this._goGroup(['pt'], pre, check, { loose: true });
+      }
+    }
+    const r = await this._goGroup(['pt'], tgt, check);
+    for (const k of ['pan', 'tilt']) {
+      if (ap) this.lastDir[k] = (tgt.approach && tgt.approach[k]) || 1;
+      else if (cur && tgt[k] !== cur[k]) this.lastDir[k] = Math.sign(tgt[k] - cur[k]);
+    }
+    return r;
+  }
+
+  absPT(pan, tilt, digits, ps, ts, cancelled) { return this._cmd(this._ptBody(pan, tilt, digits, ps, ts), { cancelled }); }
+
+  absZoom(z, cancelled) { return this._cmd(this._zoomBody(z), { cancelled }); }
+
+  // Arrivo dallo stesso verso (contro il gioco meccanico della testa): attivo salvo che sia spento
+  // nelle Impostazioni. over = di quanto si passa oltre il punto quando serve.
+  _approach() {
+    const a = typeof this.opts.getApproach === 'function' ? this.opts.getApproach() : null;
+    if (a && a.on === false) return null;
+    const b = (this.profile && this.profile.backlash) || {};
+    const over = (k) => Math.max(this.tm.approachOver, 2 * (b[k] || 0));
+    return { pan: over('pan'), tilt: over('tilt') };
+  }
+
+  _tol(k) {
+    const p = this.profile && this.profile.tol;
+    return (p && p[k]) || this.tm.tol[k];
+  }
+
+  // ---- arrivo verificato ------------------------------------------------------
+
+  async _read(axes) {
+    const out = {};
+    if (axes.includes('pan') || axes.includes('tilt')) Object.assign(out, await this.readPT(true));
+    if (axes.includes('zoom')) out.zoom = await this.readZoom(true);
+    return out;
+  }
+
+  // Porta un gruppo di assi (['pt'], ['zoom'] o tutti e due) sul bersaglio e aspetta che la testa
+  // sia FERMA. Se si ferma altrove (comando scartato mentre si muoveva, o non partito) lo rimanda.
+  // tgt: { pan, tilt, zoom, digits, ps, ts }. Ritorna { ok, ms, resent, at }.
+  async _goGroup(groups, tgt, check, { loose = false } = {}) {
+    const axes = groups.flatMap((g) => (g === 'pt' ? ['pan', 'tilt'] : ['zoom']));
+    const off = (r, k) => r[k] - tgt[k];
+    const within = (r, k) => Math.abs(off(r, k)) <= this._tol(k) * (loose ? 4 : 1);
+    const body = (g) => (g === 'pt' ? this._ptBody(tgt.pan, tgt.tilt, tgt.digits, tgt.ps, tgt.ts) : this._zoomBody(tgt.zoom));
+    const t0 = Date.now();
+    let r0 = null;
+    try { r0 = await this._read(axes); } catch (_) { r0 = null; }
+    check();
+    // già sul punto (per esempio lo zoom non cambia): niente comando
+    if (r0 && axes.every((k) => within(r0, k))) return { ok: true, ms: 0, resent: 0, at: r0, skipped: true };
+    const send = async (gs) => {
+      for (const g of gs) {
+        // eslint-disable-next-line no-await-in-loop
+        await this._cmd(body(g), { cancelled: check.cancelled });
+      }
+    };
+    await send(groups);
+    let sentAt = Date.now();
+    const deadline = t0 + this.tm.groupTimeoutMs;
+    let resent = 0;
+    let prev = null;
+    let same = 0;
+    let fails = 0;
+    let last = r0;
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(this.tm.pollMs);
+      check();
+      let r;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        r = await this._read(axes);
+      } catch (_) {
+        fails += 1;
+        // alcune camere non rispondono mentre si muovono: si continua ad aspettare
+        if (Date.now() > deadline) return { ok: false, ms: Date.now() - t0, resent, at: last, unknown: true };
+        continue;
+      }
+      check();
+      last = r;
+      fails = 0;
+      if (prev && axes.every((k) => r[k] === prev[k])) same += 1; else same = 0;
+      prev = r;
+      const inside = axes.every((k) => within(r, k));
+      if (inside && same >= 1) return { ok: true, ms: Date.now() - t0, resent, at: r };
+      if (Date.now() > deadline) return { ok: false, ms: Date.now() - t0, resent, at: r, timeout: true };
+      // ferma lontano dal punto: si rimanda solo il gruppo che manca
+      if (!inside && same >= this.tm.stableReads - 1 && Date.now() - sentAt >= this.tm.startGraceMs) {
+        if (resent >= this.tm.maxResend) return { ok: false, ms: Date.now() - t0, resent, at: r };
+        resent += 1;
+        const miss = groups.filter((g) => (g === 'pt' ? !within(r, 'pan') || !within(r, 'tilt') : !within(r, 'zoom')));
+        this.emit('trace', 'i', t('visca.resend', { what: miss.map((g) => t(`visca.what.${g === 'pt' ? 'move' : 'zoom'}`)).join(' + ') }));
+        // eslint-disable-next-line no-await-in-loop
+        await send(miss);
+        sentAt = Date.now();
+        same = 0;
+        prev = null;
+      }
+    }
+  }
+
+  // Ordine del richiamo. «auto» (predefinito): se l'inquadratura è più larga prima si allarga e poi
+  // ci si sposta, se è più stretta prima ci si sposta e poi si stringe, come farebbe un operatore.
+  // Un gruppo alla volta perché molte camere economiche scartano un comando mentre la testa si muove
+  // (o interrompono il movimento in corso). «parallel» solo se la taratura ha visto che la camera
+  // accetta zoom e movimento insieme.
+  _recallOrder(cur, tgt) {
+    const order = (this.profile && this.profile.recall && this.profile.recall.order) || 'auto';
+    if (order === 'parallel') return [['pt', 'zoom']];
+    if (order === 'zoomFirst') return [['zoom'], ['pt']];
+    if (order === 'moveFirst') return [['pt'], ['zoom']];
+    return cur && tgt.zoom < cur.zoom ? [['zoom'], ['pt']] : [['pt'], ['zoom']];
+  }
+
+  // speed01 in (0, 1]. Ritorna { verified, misses: [{ axis, off }] }: misses non vuoto = la camera
+  // non è arrivata esatta (lo dice il centro operativo con un avviso).
   async gotoPosition(pos, speed01 = 1, cancelled = null) {
     if (!pos || pos.kind !== 'visca') throw new Error(t('visca.incompatible'));
     this._ensureLink();
+    this.gen += 1;
+    const gen = this.gen;
+    clearTimeout(this.pulseTimer);
     this.lastDrive = null;
     this.lastZoom = null;
     this.lastFocus = null;
+    const isCancelled = () => this.gen !== gen || !!(cancelled && cancelled());
+    const check = () => { if (isCancelled()) throw cancelledError(); };
+    check.cancelled = isCancelled;
     const ps = clamp(Math.round(speed01 * PAN_MAX), 1, PAN_MAX);
     const ts = clamp(Math.round(speed01 * TILT_MAX), 1, TILT_MAX);
     const manual = pos.focusAuto === false && pos.focus != null;
-    // ordine: pan/tilt (parte subito), modalità fuoco, zoom, fuoco manuale.
-    // Ogni comando che la camera rifiuta perché occupata viene ritentato.
-    // cancelled(): vero se è arrivato STOP o un altro comando; i passi che mancano non partono
-    const opt = { cancelled };
     const soft = async (what, body) => {
       try {
-        await this._cmd(body, opt);
+        await this._cmd(body, { cancelled: isCancelled });
       } catch (e) {
         if (e.code === 'CANCELLED') throw e;
         this.emit('log', t('visca.recall', { what: t(`visca.what.${what}`), error: e.message }));
       }
     };
-    await this._cmd([
-      0x01, 0x06, 0x02, ps, ts,
-      ...toNibbles(pos.pan.raw, pos.pan.digits),
-      ...toNibbles(pos.tilt.raw, pos.tilt.digits),
-    ], opt);
+    if (!pos.pan || !pos.tilt || typeof pos.pan.raw !== 'number' || typeof pos.tilt.raw !== 'number') throw new Error(t('save.partialRecall', { axes: 'pan/tilt' }));
+    const hasZoom = typeof pos.zoom === 'number';
+    const tgt = {
+      pan: sgn(pos.pan.raw, pos.pan.digits), tilt: sgn(pos.tilt.raw, pos.tilt.digits || 4), zoom: hasZoom ? pos.zoom : null, digits: pos.pan.digits, ps, ts,
+      approach: pos.approach || null,
+      noApproach: !!pos.noApproach, // «Centra con un clic»: spostamenti piccoli, diretti
+    };
+    let cur = null;
+    try { cur = await this._read(['pan', 'tilt', 'zoom']); } catch (_) { cur = null; }
+    check();
+    if (!cur || cur.digits !== tgt.digits) {
+      // la camera non dice dove si trova: comandi in sequenza senza verifica (come fino alla 1.5.6)
+      this.emit('trace', 'i', t('visca.blind'));
+      await this._cmd(this._ptBody(tgt.pan, tgt.tilt, tgt.digits, ps, ts), { cancelled: isCancelled });
+      await soft('focusMode', [0x01, 0x04, 0x38, manual ? 0x03 : 0x02]);
+      if (hasZoom) await soft('zoom', this._zoomBody(tgt.zoom));
+      if (manual) await soft('focus', [0x01, 0x04, 0x48, ...toNibbles(pos.focus, 4)]);
+      return { verified: false, misses: [] };
+    }
+    const t0 = Date.now();
+    if (!hasZoom) tgt.zoom = cur.zoom; // inquadratura senza zoom (vecchia o incompleta): lo zoom resta com'è
+    let plan = this._recallOrder(cur, tgt);
+    // con l'arrivo dallo stesso verso pan/tilt fanno gruppo a sé (servono due tratti)
+    if (this._approach() && plan.length === 1) plan = tgt.zoom < cur.zoom ? [['zoom'], ['pt']] : [['pt'], ['zoom']];
+    const steps = [];
+    for (const groups of plan) {
+      let r;
+      if (groups.length === 1 && groups[0] === 'pt') {
+        // eslint-disable-next-line no-await-in-loop
+        r = await this._goPT(tgt, cur, check);
+      } else {
+        // eslint-disable-next-line no-await-in-loop
+        r = await this._goGroup(groups, tgt, check);
+      }
+      steps.push(`${groups.join('+')} ${r.skipped ? '=' : `${(r.ms / 1000).toFixed(1)} s`}${r.resent ? ` ×${r.resent + 1}` : ''}`);
+    }
+    // fuoco alla fine, a testa ferma
     await soft('focusMode', [0x01, 0x04, 0x38, manual ? 0x03 : 0x02]);
-    await soft('zoom', [0x01, 0x04, 0x47, ...toNibbles(pos.zoom, 4)]);
     if (manual) await soft('focus', [0x01, 0x04, 0x48, ...toNibbles(pos.focus, 4)]);
+    // controllo finale: un comando successivo può aver spostato un asse già arrivato
+    let misses = [];
+    let last = null;
+    for (let round = 0; round <= this.tm.rounds; round += 1) {
+      let r;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        r = await this._read(['pan', 'tilt', 'zoom']);
+      } catch (_) { r = null; }
+      check();
+      if (!r) break;
+      last = r;
+      misses = ['pan', 'tilt', 'zoom'].filter((k) => Math.abs(r[k] - tgt[k]) > this._tol(k)).map((k) => ({ axis: k, off: r[k] - tgt[k] }));
+      if (!misses.length || round === this.tm.rounds) break;
+      const again = [];
+      if (misses.some((m) => m.axis === 'zoom')) again.push(['zoom']);
+      if (misses.some((m) => m.axis !== 'zoom')) again.push(['pt']);
+      for (const g of again) {
+        if (g[0] === 'pt') {
+          // eslint-disable-next-line no-await-in-loop
+          await this._goPT(tgt, r, check);
+        } else {
+          // eslint-disable-next-line no-await-in-loop
+          await this._goGroup(g, tgt, check);
+        }
+      }
+    }
+    const detail = misses.length ? misses.map((m) => `${m.axis} ${m.off > 0 ? '+' : ''}${m.off}`).join(', ') : 'ok';
+    this.emit('trace', 'i', t('visca.recallDone', { ms: ((Date.now() - t0) / 1000).toFixed(1), steps: steps.join(' → '), detail }));
+    this.emit('trace', 'i', t('trace.savedRead', {
+      saved: `pan ${tgt.pan} tilt ${tgt.tilt} zoom ${hasZoom ? tgt.zoom : '—'}`,
+      read: last ? `pan ${last.pan} tilt ${last.tilt} zoom ${last.zoom}` : '—',
+    }));
+    return { verified: true, misses };
+  }
+
+  // ---- passo fine (clic sulle frecce) ----------------------------------------
+
+  _stepInc(k) {
+    if (this.minInc[k]) return this.minInc[k];
+    const p = this.profile && this.profile.step;
+    return (p && p[k]) || this.tm.stepStart;
+  }
+
+  // Un clic: il più piccolo spostamento che muove davvero la testa, verificato rileggendo la posizione.
+  // Se la camera non si muove il passo raddoppia (fino a 256 unità) e quello buono si ricorda (anche
+  // nel profilo della camera, evento 'learn'). Senza lettura della posizione: impulso a velocità Lento.
+  // I clic rapidi vanno in fila; STOP o un altro comando fermano quelli che mancano.
+  stepMove(dx, dy) {
+    this._ensureLink();
+    const g = this.gen;
+    const alive = () => this.gen === g;
+    const run = (this.stepQueue || Promise.resolve()).then(() => (alive() ? this._stepOnce(dx, dy, alive) : null));
+    const q = run.catch(() => {}).then(() => { if (this.stepQueue === q) this.stepQueue = null; });
+    this.stepQueue = q;
+    return run;
+  }
+
+  _pulse(dx, dy) {
+    const f = this._speeds().move.slow;
+    const ms = (this.profile && this.profile.pulseMs) || this.tm.pulseMs;
+    this.move(dx * f, dy * f);
+    clearTimeout(this.pulseTimer);
+    this.pulseTimer = setTimeout(() => { this.lastDrive = null; this.move(0, 0); }, ms);
+  }
+
+  async _stepOnce(dx0, dy0, alive) {
+    let cur = null;
+    try { cur = await this.readPT(true); } catch (_) { cur = null; }
+    if (!alive()) return;
+    if (!cur) { this._pulse(dx0, dy0); return; }
+    const dx = this.opts.invertPan ? -dx0 : dx0;
+    const dy = this.opts.invertTilt ? -dy0 : dy0;
+    let axes = [['pan', dx], ['tilt', dy]].filter(([, v]) => v);
+    const sp = MOTION.viscaSpeeds(this._speeds().move.slow);
+    for (let tries = 0; axes.length; tries += 1) {
+      const inc = { pan: this._stepInc('pan'), tilt: this._stepInc('tilt') };
+      const to = { pan: cur.pan, tilt: cur.tilt };
+      for (const [k, v] of axes) { to[k] = cur[k] + Math.sign(v) * inc[k]; this.lastDir[k] = Math.sign(v); }
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await this._cmd(this._ptBody(to.pan, to.tilt, cur.digits, sp.pan, sp.tilt), { cancelled: () => !alive() });
+      } catch (e) {
+        if (e.code !== 'CANCELLED') this.emit('log', e.message);
+        return;
+      }
+      // attesa: posizione cambiata e ferma, oppure il tempo massimo
+      const start = Date.now();
+      let last = null;
+      let now = null;
+      while (Date.now() - start < this.tm.stepWaitMs) {
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(this.tm.pollMs);
+        if (!alive()) return;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          now = await this.readPT(true);
+        } catch (_) { continue; }
+        if (!alive()) return;
+        const movedAll = axes.every(([k]) => now[k] !== cur[k]);
+        if (last && movedAll && now.pan === last.pan && now.tilt === last.tilt) break;
+        last = now;
+      }
+      if (!now) return;
+      const stuck = axes.filter(([k]) => now[k] === cur[k]);
+      for (const [k] of axes) {
+        if (now[k] !== cur[k] && this.goodInc[k] !== inc[k]) {
+          this.minInc[k] = inc[k];
+          this.goodInc[k] = inc[k];
+          this.emit('learn', { step: { [k]: inc[k] } }); // passo buono: si ricorda nel profilo
+        }
+      }
+      if (!stuck.length) return;
+      if (tries >= 7) { this.emit('log', t('visca.stepStuck')); return; }
+      for (const [k] of stuck) this.minInc[k] = Math.min(this.tm.stepMax, inc[k] * 2);
+      if (!this.stepGrewLogged) {
+        this.stepGrewLogged = true;
+        this.emit('log', t('visca.stepGrew'));
+      }
+      axes = stuck;
+      cur = now;
+    }
   }
 
   async saveSlot(n) {
@@ -529,6 +930,7 @@ class ViscaCamera extends EventEmitter {
 
   async recallSlot(n, cancelled = null) {
     this._ensureLink();
+    this.gen += 1;
     this.lastDrive = null;
     this.lastZoom = null;
     this.lastFocus = null;
@@ -536,4 +938,6 @@ class ViscaCamera extends EventEmitter {
   }
 }
 
-module.exports = { ViscaCamera, ViscaTransport, toNibbles, fromNibbles, splitMessages, hex };
+module.exports = {
+  ViscaCamera, ViscaTransport, toNibbles, fromNibbles, splitMessages, hex, sgn, rawOf, DEF, cancelledError,
+};

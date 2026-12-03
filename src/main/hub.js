@@ -6,6 +6,8 @@
 const { EventEmitter } = require('events');
 const { t } = require('../shared/i18n');
 const CENTER = require('../shared/center');
+const MOTION = require('../shared/motion');
+const { runCalibration } = require('./calibrate');
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -13,6 +15,26 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const DIRS = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0] };
 
 // Funzioni fisse; quelle delle inquadrature si aggiungono per ogni preset ("preset:<id>")
+// Assi che mancano in un'inquadratura (salvata da una versione vecchia o con una lettura a metà).
+// cam: la camera collegata (per USB: gli assi che ha davvero).
+function missingAxes(pos, cam) {
+  if (!pos) return [];
+  const n = (v) => typeof v === 'number' && Number.isFinite(v);
+  if (pos.kind === 'visca') {
+    const out = [];
+    if (!pos.pan || !n(pos.pan.raw)) out.push('pan');
+    if (!pos.tilt || !n(pos.tilt.raw)) out.push('tilt');
+    if (!n(pos.zoom)) out.push('zoom');
+    return out;
+  }
+  if (pos.kind === 'usb') {
+    const axes = (cam && cam.kind === 'usb' && cam.axes) || {};
+    return ['pan', 'tilt', 'zoom'].filter((k) => axes[k] && !n(pos[k]));
+  }
+  if (pos.kind === 'onvif') return ['x', 'y'].filter((k) => !n(pos[k])).map((k) => (k === 'x' ? 'pan' : 'tilt'));
+  return [];
+}
+
 const FIXED_ACTIONS = [
   'stop', 'home', 'next', 'prev', 'zoom:in', 'zoom:out',
   'nudge:up', 'nudge:down', 'nudge:left', 'nudge:right', 'onepush',
@@ -38,6 +60,14 @@ class Hub extends EventEmitter {
     // lo rendono superato, così i passi che mancano non partono più
     this.gen = 0;
     this.targetId = null; // inquadratura verso cui la camera sta andando
+    this.calibrating = false;
+  }
+
+  speeds() { return MOTION.resolveSpeeds(this.store.settings); }
+
+  // testo dell'avviso per gli assi fuori tolleranza dopo un richiamo
+  static missText(misses) {
+    return misses.map((m) => t('recall.off', { axis: t(`axis.${m.axis}`), off: Math.abs(m.off) })).join(', ');
   }
 
   camera() {
@@ -117,8 +147,14 @@ class Hub extends EventEmitter {
     this.targetId = p.id;
     this.changed();
     const sp = speed != null ? speed : this.store.settings.recallSpeed;
+    let res = null;
     try {
-      if (p.pos) await cam.gotoPosition(p.pos, sp, cancelled);
+      if (p.pos) {
+        // inquadratura incompleta: si richiama quello che c'è e si dice chiaramente cosa manca
+        const miss = missingAxes(p.pos, cam);
+        if (miss.length) this.emit('warn', t('recall.partial', { name: p.name || '', axes: miss.map((a) => t(`axis.${a}`)).join(', ') }));
+        res = await cam.gotoPosition(p.pos, sp, cancelled);
+      }
       else if (p.slot != null) await cam.recallSlot(p.slot, cancelled);
       else throw new Error(t('presets.noPosition'));
     } catch (e) {
@@ -133,7 +169,70 @@ class Hub extends EventEmitter {
     if (cancelled()) return null;
     this.targetId = null;
     this.setActive(p.id);
+    // la camera si è fermata ma non sul punto salvato: avviso con asse e scarto, mai in silenzio
+    if (res && Array.isArray(res.misses) && res.misses.length) {
+      this.emit('warn', t('recall.missed', { name: p.name || '', detail: Hub.missText(res.misses) }));
+    }
     return p;
+  }
+
+  // Lettura per salvare un'inquadratura: testa ferma, tutti gli assi, altrimenti errore chiaro
+  async readPosition() {
+    const cam = this.camera();
+    this._cancelManual(cam);
+    cam.stopAll();
+    await sleep(250); // la testa si ferma prima della lettura
+    const pos = await cam.getPosition();
+    const miss = missingAxes(pos, cam);
+    if (miss.length) throw new Error(t('save.partial', { axes: miss.map((a) => t(`axis.${a}`)).join(', ') }));
+    return pos;
+  }
+
+  // ---- taratura ----------------------------------------------------------------
+
+  // La camera si muove: parte solo su richiesta. Qualsiasi altro comando (STOP, frecce, richiamo,
+  // Stream Deck…) cambia gen e la ferma. Ritorna { profile, report } oppure { cancelled, report }.
+  async calibrate(onProgress = () => {}) {
+    if (this.calibrating) throw new Error(t('cal.busy'));
+    const cam = this.camera();
+    if (cam.state !== 'connected') throw new Error(t('cal.notConnected'));
+    this._cancelManual(cam);
+    this._supersede();
+    this.gen += 1;
+    const gen = this.gen;
+    const cancelled = () => this.gen !== gen;
+    this.calibrating = true;
+    try {
+      const r = await runCalibration(cam, { cancelled, progress: (f, text) => { if (!cancelled()) onProgress(f, text); } });
+      if (cancelled()) return { cancelled: true };
+      const key = MOTION.camKey(this.store.settings.camera);
+      // il profilo nuovo sostituisce del tutto quello vecchio (niente campi rimasti dalla taratura prima)
+      this.store.saveSettings({ camProfiles: { [key]: null } });
+      this.store.saveSettings({ camProfiles: { [key]: r.profile } });
+      if (typeof cam.setProfile === 'function') cam.setProfile(r.profile);
+      return r;
+    } catch (e) {
+      if (cancelled() || (e && e.code === 'CANCELLED')) {
+        try { if (!cancelled()) cam.stopAll(); } catch (_) { /* ignora */ }
+        return { cancelled: true };
+      }
+      try { cam.stopAll(); } catch (_) { /* ignora */ }
+      throw e;
+    } finally {
+      this.calibrating = false;
+    }
+  }
+
+  // passo buono trovato dal clic delle frecce: si ricorda nel profilo della camera
+  learn(l) {
+    if (!l || !l.step) return;
+    const key = MOTION.camKey(this.store.settings.camera);
+    const cur = (this.store.settings.camProfiles || {})[key] || { v: 1, family: MOTION.family(this.store.settings.camera.protocol) };
+    const next = MOTION.cleanProfile({ ...cur, step: { ...(cur.step || {}), ...l.step } });
+    if (!next) return;
+    // senza taratura il profilo contiene solo il passo: le velocità restano quelle prudenti
+    if (!cur.speeds) next.speeds = {};
+    this.store.saveSettings({ camProfiles: { [key]: next } });
   }
 
   recallId(id, speed, opts) { return this.recall(this.presets().find((p) => p.id === id), speed, opts); }
@@ -210,13 +309,15 @@ class Hub extends EventEmitter {
       if (r && typeof r.catch === 'function') r.catch(() => {});
       return;
     }
+    // ONVIF: impulso breve alla velocità di Lento (0,01 per 120 ms spesso non muoveva la testa)
     clearTimeout(this.pulseTimer);
     this.pulseOn = true;
-    cam.move(d[0] * 0.01, d[1] * 0.01);
+    const v = this.speeds().move.slow;
+    cam.move(d[0] * v, d[1] * v);
     this.pulseTimer = setTimeout(() => {
       this.pulseOn = false;
       cam.move(0, 0);
-    }, 120);
+    }, 200);
   }
 
   // Comandi manuali dall'app (frecce tenute, tastiera, zoom, fuoco). Come gli altri comandi manuali
@@ -280,7 +381,8 @@ class Hub extends EventEmitter {
     const to = CENTER.applyOffset(pos, plan.dPan, plan.dTilt, ctx);
     if (!to) return { moved: false, bucket: plan.bucket, fPan: plan.fPan, fTilt: plan.fTilt };
     try {
-      await cam.gotoPosition(to, 0.5, cancelled);
+      // spostamento piccolo e diretto: niente passaggio oltre il punto (arrivo dallo stesso verso)
+      await cam.gotoPosition({ ...to, noApproach: true }, 0.5, cancelled);
     } catch (e) {
       if (cancelled() || (e && e.code === 'CANCELLED')) return { moved: false };
       throw e;
@@ -401,4 +503,4 @@ class Hub extends EventEmitter {
   }
 }
 
-module.exports = { Hub, FIXED_ACTIONS };
+module.exports = { Hub, FIXED_ACTIONS, missingAxes };

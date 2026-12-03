@@ -9,7 +9,9 @@ Storico completo dello sviluppo, decisioni e cose in sospeso: `storico.local.md`
 - Ogni testo dell'interfaccia va in italiano **e** inglese in `src/shared/i18n.js`: mai chiavi non tradotte.
 - Stile grafico chiaro tipo Apple (non scuro), angoli morbidi; riusa le classi di `src/renderer/styles.css` e `base.css`.
 - Sicurezza in diretta: il centro del cerchio non fa niente; Home nell'app parte solo tenendolo premuto mezzo secondo (tasto piccolo sotto STOP); «Centra con un clic» in Regia è spento all'avvio e si spegne dopo ogni clic.
-- Camera USB (1.5.6): clic e «Lento» = passi assoluti minimi verificati rileggendo la posizione (`_stepOnce`, passo ricordato in `minInc`); «Veloce» = comando a velocità; il richiamo passa da un valore accanto per gli assi che la camera dà già sul punto («spinta», `kickOf` in `_goAbsolute`), perché dopo il telecomando la camera ignora un valore uguale all'ultimo ricevuto. L'aiuto finto `test/fake-uvc-helper.js` riproduce questi casi (`FAKE_UVC_READS`, `FAKE_UVC_SAME`, `FAKE_UVC_QUANTUM`, `FAKE_UVC_REL_START_MS`, `FAKE_UVC_REL_FLOOR`, comando `ir`).
+- Camera USB (1.5.6–1.5.7): clic = passo assoluto minimo verificato rileggendo la posizione (`_stepOnce`, passo ricordato in `minInc`/`goodInc` e nel profilo); «Lento» tenuto = passi minimi ravvicinati a cadenza regolare (`_stepFast`, `MOTION.usbStepCadence`, ~267 ms) o la velocità minima se la taratura dice `usb.slowMode: 'speed'`; «Veloce» = comando a velocità; il richiamo passa da un valore accanto per gli assi che la camera dà già sul punto («spinta», `kickOf` in `_goAbsolute`), perché dopo il telecomando la camera ignora un valore uguale all'ultimo ricevuto. L'aiuto finto `test/fake-uvc-helper.js` riproduce questi casi (`FAKE_UVC_READS`, `FAKE_UVC_SAME`, `FAKE_UVC_QUANTUM`, `FAKE_UVC_REL_START_MS`, `FAKE_UVC_REL_FLOOR`, comando `ir`).
+- Comando ad anello chiuso (1.5.7), per tutti i protocolli che danno la posizione: il richiamo va un gruppo alla volta (`auto`: se l'inquadratura è più larga prima zoom poi pan/tilt, se è più stretta il contrario; `parallel` solo se la taratura ha visto che la camera accetta zoom e movimento insieme), aspetta la testa ferma (letture uguali), rimanda il gruppo che si ferma altrove, rilegge tutto alla fine e ritorna `{ verified, misses }`: l'hub avvisa con asse e scarto (`recall.missed`), mai in silenzio. Pan/tilt arrivano sempre dallo stesso verso (quello salvato in `pos.approach`, passando oltre solo se serve) salvo `recallApproach: 'off'`; «Centra con un clic» passa `noApproach`. Il salvataggio (`hub.readPosition`) aspetta la testa ferma e rifiuta letture a metà (`missingAxes`). Camere VISCA economiche simulate: `createFakeCamera({ cheap: {…} })` in `test/fake-visca.js` (tempo reale, soglia/scatti, comandi scartati in movimento, niente Completion, zona morta, gioco meccanico `backlash` con `state.view` = dove guarda davvero); `FAKE_CHEAP=1 node test/fake-visca.js` per provarla a mano.
+- Velocità (1.5.7): tutte da `src/shared/motion.js` (`resolveSpeeds`): regolazione a mano `settings.motion[camKey]` > taratura `settings.camProfiles[camKey].speeds` > `DEFAULTS` (VISCA Lento 3/24, Veloce 12/24, zoom 2/7 e 5/7). Niente slider in Regia: lì solo Lento/Veloce. Taratura in `src/main/calibrate.js` (la camera si muove: solo su richiesta, qualsiasi comando la interrompe via `hub.gen`); registro comandi in `src/main/cmdlog.js` (eventi `trace` dei driver).
 - Sicurezza in diretta: STOP sempre raggiungibile (Esc/Spazio, tasto rosso sotto il cerchio delle frecce e nelle Impostazioni; le viste Compatta e Laterale hanno solo le inquadrature, scelta di Daniele); la testa si ferma al rilascio, alla perdita del fuoco e alla chiusura; STOP, Home o un comando manuale interrompono un richiamo in corso.
 - Non è una regia video: il cambio tra le camere lo fa OBS. Più PTZ (solo per muoverle) è previsto per la 2.0.
 - Tutti i comandi passano dal centro operativo `src/main/hub.js` (app, pannello OBS, indirizzi web, tasti globali, Stream Deck), così tutti vedono la stessa inquadratura attiva.
@@ -17,7 +19,9 @@ Storico completo dello sviluppo, decisioni e cose in sospeso: `storico.local.md`
 ## Dove sta cosa
 ```
 src/main/main.js       finestre (Completa, Compatta, Laterale), menu, IPC, migrazione dati da «PTZ Panel», aggiornamenti
-src/main/hub.js        centro operativo: richiami annullabili (gen + cancelled), stop, comandi esterni
+src/main/hub.js        centro operativo: richiami annullabili (gen + cancelled), stop, comandi esterni, avvisi (warn), salvataggio verificato, taratura
+src/main/calibrate.js  taratura automatica VISCA e USB → profilo della camera (settings.camProfiles)
+src/main/cmdlog.js     registro comandi in memoria (Impostazioni › Telecamera)
 src/main/visca.js      VISCA over IP (UDP 1259, TCP 5678, Sony 52381)
 src/main/onvif.js      ONVIF PTZ; accesso con più modi (AUTH_MODES: firma con ora camera/PC/locale, Digest HTTP) per le Dahua con l'orologio sbagliato, modo buono ricordato in settings.onvifAuth
 src/main/uvc.js        camera via cavo USB (UVC, provata su Windows con la Tenveo); uvc-link.js + src/renderer/uvc.* = finestra nascosta col MediaStreamTrack (Mac/Linux);
@@ -28,9 +32,10 @@ src/main/store.js      impostazioni e inquadrature per account (userData «PTZ H
 src/main/preview.js    anteprima RTSP con ffmpeg (vendor/ffmpeg, non nel repo)
 src/renderer/          interfaccia (app.js, index.html, side.* = linguetta Laterale, common.js)
 src/control/           pannello per OBS
-src/shared/            i18n.js, uvc-caps.js, center.js («Centra con un clic»: clic → spostamento, inseguimento del punto, taratura)
+src/shared/            i18n.js, uvc-caps.js, center.js («Centra con un clic»: clic → spostamento, inseguimento del punto, taratura),
+                       motion.js (velocità di Lento/Veloce, chiave camera, profilo)
 streamdeck/            plugin Stream Deck (SDK v2), test e pacchetto propri
-test/                  test con camere simulate (fake-visca, fake-onvif con password e casi Dahua `dahua`/`digest`, fake-uvc-helper) + smoke-main.js (prova completa in Electron)
+test/                  test con camere simulate (fake-visca anche «economica», fake-onvif con password e casi Dahua `dahua`/`digest`, fake-uvc-helper) + smoke-main.js (prova completa in Electron, con taratura)
 docs/                  guida.md / guide.md (guida per chi non è esperto, aperta da «Serve aiuto?»), comandi-esterni.md
 scripts/               fetch-ffmpeg, release-notes, ci-annotate, make-dmg-linux
 ```
@@ -40,10 +45,10 @@ scripts/               fetch-ffmpeg, release-notes, ci-annotate, make-dmg-linux
 npm install
 node scripts/fetch-ffmpeg.js darwin-arm64     # ffmpeg per l'anteprima (Windows: npm run ffmpeg:win)
 npm start
-npm test                                      # VISCA, ONVIF, collegamento esterno, hub, USB, centratura, aggiornamenti
+npm test                                      # VISCA (anche testa economica), ONVIF, collegamento esterno, hub, USB, centratura, taratura, aggiornamenti
 cd streamdeck && npm ci && npm test && npm run pack   # plugin -> streamdeck/dist/PTZ-Hub.streamDeckPlugin
 ```
-- Prova completa: `test/smoke-main.js` (modalità con `PTZ_SMOKE=main|wizard|wizauth|startup|usb|usb-noptz`; `wizauth` vuole `node test/fake-onvif.js 8080` acceso, oppure `node test/fake-onvif.js 8080 dahua` per la Dahua con l'ora sbagliata). È pensata per Linux con `xvfb-run` e `XDG_CONFIG_HOME` vuota: sul Mac userebbe i dati veri dell'account, quindi non lanciarla lì senza una cartella dati separata.
+- Prova completa: `test/smoke-main.js` (modalità `main` vuole `node test/fake-visca.js` acceso e in `XDG_CONFIG_HOME/PTZ Hub/impostazioni.json` una camera `visca-udp` su 127.0.0.1:1259; modalità con `PTZ_SMOKE=main|wizard|wizauth|startup|usb|usb-noptz`; `wizauth` vuole `node test/fake-onvif.js 8080` acceso, oppure `node test/fake-onvif.js 8080 dahua` per la Dahua con l'ora sbagliata). È pensata per Linux con `xvfb-run` e `XDG_CONFIG_HOME` vuota: sul Mac userebbe i dati veri dell'account, quindi non lanciarla lì senza una cartella dati separata.
 - Aiuto USB per Windows: `npm run uvc:win` (serve mingw-w64; `brew install mingw-w64` sul Mac, `apt install g++-mingw-w64-x86-64` su Linux) → `vendor/uvc-win/ptzhub-uvc.exe`.
 - Pacchetti: Windows `npm run dist:win`; Mac (dal Mac) `npx electron-builder --mac dmg --arm64 --x64`. L'app per Mac non è firmata: al primo avvio `xattr -cr "/Applications/PTZ Hub.app"`.
 

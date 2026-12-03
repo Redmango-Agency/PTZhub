@@ -248,17 +248,17 @@ function stopAll() {
   ptz.cmd('stop');
 }
 
-// Cerchio con 4 tasti. Un clic = un passo piccolo, per centrare l'inquadratura; tenendo premuto
-// (oltre 350 ms) la camera si muove. Lento = movimento fine, per centrare (la velocità più bassa
-// della camera); Veloce = quello che prima era il lento. A parte Lento / Veloce per lo zoom;
-// sulla tastiera Maiusc = sempre lento. Se la camera non ha velocità variabili va alla sua.
+// Cerchio con 4 tasti. Un clic = un passo piccolo verificato, per centrare l'inquadratura; tenendo
+// premuto (oltre 350 ms) la camera si muove. Lento = la velocità più bassa che la camera regge in modo
+// regolare; Veloce = circa 4 volte tanto. A parte Lento / Veloce per lo zoom; sulla tastiera
+// Maiusc = sempre lento. I valori vengono da shared/motion.js: regolazione a mano in Impostazioni ›
+// Telecamera, altrimenti la taratura, altrimenti valori prudenti per le PTZ economiche.
 const DIR_VEC = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0] };
 const HOLD_MS = 350;
-const SPEED = { move: { slow: 0.02, fast: 0.12 }, zoom: { slow: 0.15, fast: 0.7 } };
 let dpadHold = null; // { btn, dir, timer, moving }
 
-const holdSpeed = (shift = false) => SPEED.move[settings.moveFast && !shift ? 'fast' : 'slow'];
-const zoomSpeed = (shift = false) => SPEED.zoom[settings.zoomFast && !shift ? 'fast' : 'slow'];
+const holdSpeed = (shift = false) => { const r = window.MOTION.resolveSpeeds(settings).move; return settings.moveFast && !shift ? r.fast : r.slow; };
+const zoomSpeed = (shift = false) => { const r = window.MOTION.resolveSpeeds(settings).zoom; return settings.zoomFast && !shift ? r.fast : r.slow; };
 
 // I comandi non devono scorrere. Se nella colonna non ci stanno: 1) il cerchio si rimpicciolisce
 // (fino a 112 px); 2) la colonna scende accanto alle inquadrature; 3) i tasti si stringono.
@@ -1457,6 +1457,10 @@ function fillSettingsForm() {
   $('#sInvertPan').checked = !!c.invertPan;
   $('#sInvertTilt').checked = !!c.invertTilt;
   $('#sUsbSmooth').checked = c.usbSmooth !== false;
+  motionDraft = { ...window.MOTION.manualFor(settings) };
+  $('#sApproach').checked = settings.recallApproach !== 'off';
+  renderMotion();
+  renderCalib();
   segSet($('#sSource'), p.source);
   $('#sWidth').value = String(p.width || 960);
   $('#sRtsp').value = p.rtspUrl || '';
@@ -1502,6 +1506,160 @@ function fillSettingsForm() {
   if (c.protocol === 'usb') listUvcDevices(c.usbDeviceId, c.usbLabel).then(() => checkUvc());
 }
 
+// ---------------------------------------------------------------------------
+// Movimento (Lento/Veloce a mano), taratura e registro comandi — Impostazioni › Telecamera
+
+let motionDraft = {}; // regolazioni a mano nel modulo: frazione 0–1, null = automatica
+let calibRunning = false;
+const MO_KIND = (k) => (k.startsWith('zoom') ? 'zoom' : 'move');
+const MO_SPEED = (k) => (k.endsWith('Slow') ? 'slow' : 'fast');
+
+function renderMotion() {
+  const M = window.MOTION;
+  const fam = M.family(settings.camera.protocol);
+  const r = M.resolveSpeeds({ ...settings, motion: { [M.camKey(settings.camera)]: motionDraft } });
+  for (const row of $$('.mo-row')) {
+    const k = row.dataset.mo;
+    const sc = M.scale(fam, MO_KIND(k));
+    const inp = row.querySelector('.mo-range');
+    inp.min = sc.min;
+    inp.max = sc.max;
+    inp.step = 1;
+    const v = sc.fromFrac(r[MO_KIND(k)][MO_SPEED(k)]);
+    inp.value = v;
+    row.querySelector('.mo-val').textContent = sc.unit === 'visca' ? t('mo.viscaVal', { v, max: sc.max }) : t('mo.pctVal', { v });
+    const fe = row.querySelector('.mo-from');
+    fe.textContent = t(`mo.from.${r.from[k]}`);
+    fe.classList.toggle('manual', r.from[k] === 'manual');
+  }
+}
+for (const row of $$('.mo-row')) {
+  row.querySelector('.mo-range').addEventListener('input', (e) => {
+    const k = row.dataset.mo;
+    const sc = window.MOTION.scale(window.MOTION.family(settings.camera.protocol), MO_KIND(k));
+    motionDraft[k] = sc.toFrac(Number(e.target.value));
+    renderMotion();
+  });
+}
+$('#moReset').addEventListener('click', () => {
+  motionDraft = { moveSlow: null, moveFast: null, zoomSlow: null, zoomFast: null };
+  renderMotion();
+});
+
+function calibSummary(p) {
+  const s = (p && p.summary) || null;
+  if (!s) return '';
+  if (p.family === 'usb') {
+    return [
+      s.slowMode === 'speed' ? t('cal.sum.usbSlowSpeed') : t('cal.sum.usbSlowSteps', { ms: s.cadence }),
+      t('cal.sum.step', { v: s.step }),
+      t(`cal.sum.order.${s.order === 'parallel' ? 'parallel' : 'auto'}`),
+    ].join(' · ');
+  }
+  return [
+    t('cal.sum.slow', { v: s.panSlow }),
+    t('cal.sum.fast', { v: s.panFast }),
+    t('cal.sum.zoom', { a: s.zoomSlow, b: s.zoomFast }),
+    t(`cal.sum.order.${s.order === 'parallel' ? 'parallel' : 'auto'}`),
+    t('cal.sum.prec', { v: s.tol }),
+    s.backlashSeen ? t('cal.sum.backlash', { v: s.backlash }) : t('cal.sum.noBacklash'),
+  ].join(' · ');
+}
+
+function renderCalib() {
+  const M = window.MOTION;
+  const onvif = M.family(settings.camera.protocol) === 'onvif';
+  const p = M.profileFor(settings);
+  const done = !!(p && p.summary);
+  $('#calOnvif').hidden = !onvif;
+  $('#calStart').hidden = onvif;
+  $('#calTools').hidden = onvif || !p;
+  $('#calCopy').hidden = !done;
+  $('#calSave').hidden = !done;
+  $('#calState').textContent = onvif ? t('cal.onvifState') : (done ? t('cal.done', { when: new Date(p.at).toLocaleString() }) : t('cal.none'));
+  $('#calSummary').textContent = done ? calibSummary(p) : (onvif ? '' : t('cal.noneNote'));
+  $('#calStart').textContent = done ? t('cal.again') : t('cal.start');
+  $('#calStart').disabled = calibRunning;
+}
+
+function renderCalibProgress(p) {
+  if (!calibRunning || !p) return;
+  $('#calBar').style.width = `${Math.round(Math.max(0, Math.min(1, p.f)) * 100)}%`;
+  if (p.text) $('#calPhase').textContent = p.text;
+}
+
+async function startCalib() {
+  if (calibRunning) return;
+  const f = formCamera();
+  const c = settings.camera;
+  const same = f.protocol === c.protocol && (f.protocol === 'usb' ? (f.usbLabel || f.usbDeviceId) === (c.usbLabel || c.usbDeviceId) : f.host === c.host && Number(f.port) === Number(c.port));
+  if (!same) { toast(t('cal.saveFirst'), 'warn', 6000); return; }
+  if (camState.state !== 'connected') { toast(t('cal.notConnected'), 'err', 6000); return; }
+  const ok = await confirmDlg({
+    icon: 'question', title: t('cal.confirmTitle'), text: t('cal.confirmText'), ok: t('cal.confirmOk'),
+  });
+  if (!ok) return;
+  calibRunning = true;
+  document.body.classList.add('calibrating');
+  $('#calRun').hidden = false;
+  $('#calBar').style.width = '0%';
+  $('#calPhase').textContent = t('cal.running');
+  renderCalib();
+  try {
+    const r = await ptz.calibrate();
+    if (r && r.cancelled) toast(t('cal.cancelled'), 'warn', 6000);
+    else toast(t('cal.ok'), 'ok', 6000);
+  } catch (e) {
+    toast(t('cal.failed', { error: errMsg(e) }), 'err', 9000);
+  } finally {
+    calibRunning = false;
+    document.body.classList.remove('calibrating');
+    $('#calRun').hidden = true;
+    renderCalib();
+    renderMotion();
+  }
+}
+$('#calStart').addEventListener('click', () => startCalib());
+$('#calStop').addEventListener('click', () => stopAll());
+$('#calCopy').addEventListener('click', async () => {
+  const txt = await ptz.calibReport();
+  if (!txt) { toast(t('cal.noReport'), 'warn'); return; }
+  await ptz.copy(txt);
+  toast(t('cal.copied'), 'ok');
+});
+$('#calSave').addEventListener('click', async () => {
+  const file = await ptz.calibSaveReport();
+  if (file) toast(t('cal.savedTo', { file }), 'ok', 6000);
+});
+$('#calClear').addEventListener('click', async () => {
+  const ok = await confirmDlg({
+    icon: 'delete', title: t('cal.clearTitle'), text: t('cal.clearText'), ok: t('cal.clear'), danger: true,
+  });
+  if (!ok) return;
+  settings = await ptz.calibClear();
+  renderCalib();
+  renderMotion();
+});
+
+async function refreshLog() {
+  const txt = await ptz.cmdLog();
+  const box = $('#logBox');
+  box.textContent = txt || t('log.empty');
+  box.scrollTop = box.scrollHeight;
+}
+$('#logOpen').addEventListener('click', async () => {
+  $('#logCopied').textContent = '';
+  $('#dlgLog').showModal();
+  await refreshLog(); // a finestra aperta, così si vedono subito le righe più recenti
+});
+$('#logRefresh').addEventListener('click', refreshLog);
+$('#logCopy').addEventListener('click', async () => {
+  await ptz.copy(await ptz.cmdLog());
+  $('#logCopied').textContent = t('log.copied');
+});
+$('#logClear').addEventListener('click', async () => { await ptz.cmdLogClear(); refreshLog(); });
+$('#logDone').addEventListener('click', () => $('#dlgLog').close());
+
 function updateFormVisibility() {
   const src = segGet($('#sSource'));
   $$('.rtsp-only').forEach((el) => { el.hidden = src !== 'rtsp'; });
@@ -1511,6 +1669,7 @@ function updateFormVisibility() {
   $('#modeAppRow').classList.toggle('sel', !slot);
   $('#sSlotBase').disabled = !slot;
   const onvif = $('#sProtocol').value === 'onvif';
+  $('#sCamPanel').classList.toggle('onvif-mode', onvif);
   $('#sAddress').disabled = onvif;
   $('#rowAddress').style.opacity = onvif ? '.55' : '';
   $('#sDetected').hidden = !detectedProtocol || $('#sProtocol').value !== detectedProtocol;
@@ -1717,6 +1876,9 @@ function formPartial() {
     updates: { check: $('#sUpdates').checked },
     alwaysOnTop: $('#sOnTop').checked,
     view: { side: segGet($('#sSide')) },
+    // Lento/Veloce a mano per la camera salvata (null = automatica) e arrivo dallo stesso verso
+    motion: { [window.MOTION.camKey(settings.camera)]: Object.fromEntries(window.MOTION.KEYS.map((k) => [k, motionDraft[k] == null ? null : motionDraft[k]])) },
+    recallApproach: $('#sApproach').checked ? 'on' : 'off',
   };
 }
 
@@ -1793,6 +1955,12 @@ $('#btnCancelSettings').addEventListener('click', cancelSettings);
 $('#btnCloseSettings').addEventListener('click', cancelSettings);
 $('#btnBackRegia').addEventListener('click', cancelSettings);
 document.addEventListener('keydown', (e) => {
+  // taratura in corso: Esc (e Spazio) la fermano subito, prima di tutto il resto
+  if (calibRunning && (e.key === 'Escape' || e.code === 'Space')) {
+    e.preventDefault();
+    stopAll();
+    return;
+  }
   if (e.key === 'Escape' && document.body.classList.contains('settings-open') && !anyDialogOpen() && !capture) {
     e.preventDefault();
     cancelSettings();
@@ -2748,9 +2916,19 @@ function renderWzReady() {
   ];
   $('#wzSummary').innerHTML = lines.map((l) => `<div class="line">${ICONS.check}<span>${l}</span></div>`).join('');
   $('#wzReadyLead').textContent = src === 'none' ? t('w.readyLeadNoVideo') : t('w.readyLead');
+  $('#wzCalib').hidden = c.protocol === 'onvif'; // la taratura è per VISCA e USB
 }
 
 $('#wzFirstPreset').addEventListener('click', () => { closeWizard(); openEditor(); });
+// taratura proposta alla fine del primo avvio: si apre la sezione, la conferma resta quella di sempre
+$('#wzCalib').addEventListener('click', () => {
+  closeWizard();
+  openSettings('camera');
+  requestAnimationFrame(() => {
+    $('#sCalib').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    startCalib();
+  });
+});
 $('#wzObs').addEventListener('click', () => { closeWizard(); openSettings('external'); });
 $('#wzReduced').addEventListener('click', () => { closeWizard(); openSettings('general'); });
 $('#wzOpen').addEventListener('click', () => closeWizard());
@@ -2796,7 +2974,9 @@ function renderAll() {
     renderPreviewState();
     if (was === 'connected' && st.state !== 'connected') toast(t('cam.toast', { detail: st.detail || t('cam.lost') }), 'warn');
   });
-  ptz.onCamLog((m) => toast(m, 'warn'));
+  // avvisi della camera (richiamo arrivato fuori tolleranza, inquadratura incompleta…): restano a
+  // schermo abbastanza per leggerli
+  ptz.onCamLog((m) => toast(m, 'warn', Math.min(12000, Math.max(3800, String(m).length * 70))));
   ptz.onHotkey((h) => {
     if (h.type === 'stop') resetManualUi(); // lo stop è già partito: si sistema solo l'interfaccia
   });
@@ -2811,7 +2991,13 @@ function renderAll() {
   ptz.onApiStatus((st) => renderApiStatus(st));
   renderUpdate(s.update || null);
   ptz.onUpdateStatus((st) => renderUpdate(st));
-  ptz.onSettingsChanged((s2) => { settings = s2; renderSpeeds(); });
+  ptz.onSettingsChanged((s2) => {
+    settings = s2;
+    renderSpeeds();
+    // taratura finita o eliminata mentre le Impostazioni sono aperte: stato e velocità aggiornati
+    if (document.body.classList.contains('settings-open')) { renderCalib(); renderMotion(); }
+  });
+  ptz.onCalibProgress((p) => renderCalibProgress(p));
   ptz.onViewChanged((v) => applyView(v));
   ptz.onMaximized((on) => renderMaximized(on));
   ptz.onCamManual(() => markManual()); // comandi manuali da OBS, Stream Deck, indirizzi web
