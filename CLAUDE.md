@@ -32,7 +32,7 @@ src/main/store.js      impostazioni e inquadrature per account (userData «PTZ H
 src/main/preview.js    anteprima RTSP con ffmpeg (vendor/ffmpeg, non nel repo)
 src/renderer/          interfaccia (app.js, index.html, side.* = linguetta Laterale, common.js)
 src/control/           pannello per OBS
-src/shared/            i18n.js, uvc-caps.js, center.js («Centra con un clic»: clic → spostamento, inseguimento del punto, taratura),
+src/shared/            i18n.js, whatsnew.js (novità per versione, finestra dopo l'aggiornamento), uvc-caps.js, center.js («Centra con un clic»: clic → spostamento, inseguimento del punto, taratura),
                        motion.js (velocità di Lento/Veloce, chiave camera, profilo)
 streamdeck/            plugin Stream Deck (SDK v2), test e pacchetto propri
 test/                  test con camere simulate (fake-visca anche «economica», fake-onvif con password e casi Dahua `dahua`/`digest`, fake-uvc-helper) + smoke-main.js (prova completa in Electron, con taratura)
@@ -45,15 +45,16 @@ scripts/               fetch-ffmpeg, release-notes, ci-annotate, make-dmg-linux
 npm install
 node scripts/fetch-ffmpeg.js darwin-arm64     # ffmpeg per l'anteprima (Windows: npm run ffmpeg:win)
 npm start
-npm test                                      # VISCA (anche testa economica), ONVIF, collegamento esterno, hub, USB, centratura, taratura, aggiornamenti
+npm test                                      # VISCA (anche testa economica), ONVIF, collegamento esterno, hub, USB, centratura, taratura, aggiornamenti, novità
 cd streamdeck && npm ci && npm test && npm run pack   # plugin -> streamdeck/dist/PTZ-Hub.streamDeckPlugin
 ```
-- Prova completa: `test/smoke-main.js` (modalità `main` vuole `node test/fake-visca.js` acceso e in `XDG_CONFIG_HOME/PTZ Hub/impostazioni.json` una camera `visca-udp` su 127.0.0.1:1259; modalità con `PTZ_SMOKE=main|wizard|wizauth|startup|usb|usb-noptz`; `wizauth` vuole `node test/fake-onvif.js 8080` acceso, oppure `node test/fake-onvif.js 8080 dahua` per la Dahua con l'ora sbagliata). È pensata per Linux con `xvfb-run` e `XDG_CONFIG_HOME` vuota: sul Mac userebbe i dati veri dell'account, quindi non lanciarla lì senza una cartella dati separata.
+- Prova completa: `test/smoke-main.js` (modalità `main` vuole `node test/fake-visca.js` acceso e in `XDG_CONFIG_HOME/PTZ Hub/impostazioni.json` una camera `visca-udp` su 127.0.0.1:1259; modalità con `PTZ_SMOKE=main|wizard|wizauth|startup|usb|usb-noptz|whatsnew` (`whatsnew` con `PTZ_WN_EXPECT=show|hide|compact`); `wizauth` vuole `node test/fake-onvif.js 8080` acceso, oppure `node test/fake-onvif.js 8080 dahua` per la Dahua con l'ora sbagliata). È pensata per Linux con `xvfb-run` e `XDG_CONFIG_HOME` vuota: sul Mac userebbe i dati veri dell'account, quindi non lanciarla lì senza una cartella dati separata.
 - Aiuto USB per Windows: `npm run uvc:win` (serve mingw-w64; `brew install mingw-w64` sul Mac, `apt install g++-mingw-w64-x86-64` su Linux) → `vendor/uvc-win/ptzhub-uvc.exe`.
 - Pacchetti: Windows `npm run dist:win`; Mac (dal Mac) `npx electron-builder --mac dmg --arm64 --x64`. L'app per Mac non è firmata: al primo avvio `xattr -cr "/Applications/PTZ Hub.app"`.
 
 ## Pubblicare una versione
 1. `npm version X.Y.Z --no-git-tag-version`; in `CHANGELOG.md` sezione `## [X.Y.Z] — data` e link in fondo.
+   **Sempre** la voce della versione in cima a `src/shared/whatsnew.js` (`{ version, todo, changes }`, IT ed EN): «changes» 3–6 righe semplici senza termini tecnici; «todo» con i passi se chi usa il programma deve fare qualcosa (risalvare, tarare…, con `id` e `action` se c'è un punto dove portarlo), altrimenti vuoto. È la finestra «Novità» che compare al primo avvio dopo l'aggiornamento; `test/whatsnew.test.js` fallisce se manca la voce della versione di package.json.
 2. Commit e push su `main`.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`: GitHub Actions (`.github/workflows/build.yml`) crea installer Windows, versione portatile, dmg arm64 e x64, plugin Stream Deck e somme SHA256, e pubblica la release con le note prese dal CHANGELOG (`scripts/release-notes.js`). I test si riprovano una volta; un fallimento compare come avviso nella pagina della compilazione.
 

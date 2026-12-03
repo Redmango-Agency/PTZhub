@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld('ptz', {
   openCredits: () => ipcRenderer.invoke('app:openCredits'),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   openUpdate: () => ipcRenderer.invoke('update:open'),
+  whatsNewSeen: (from) => ipcRenderer.invoke('whatsnew:seen', from),
+  openReleaseNotes: () => ipcRenderer.invoke('app:openReleaseNotes'),
 
   onCamStatus: on('cam:status'),
   onCamLog: on('cam:log'),
@@ -73,4 +75,5 @@ contextBridge.exposeInMainWorld('ptz', {
   onCamApps: on('camapps:changed'),
   onCamManual: on('cam:manual'),
   onCalibProgress: on('calib:progress'),
+  onWhatsNewOpen: on('whatsnew:open'),
 });

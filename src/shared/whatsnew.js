@@ -1,0 +1,182 @@
+/* Novità mostrate al primo avvio dopo un aggiornamento (finestra «Novità della versione X»).
+ * Usato sia dal processo principale e dai test (require) sia dall'interfaccia (window.WHATSNEW).
+ *
+ * A OGNI VERSIONE si aggiunge in cima a ENTRIES la sua voce, in italiano e inglese:
+ *   { version: 'X.Y.Z', todo: [...], changes: [...] }
+ *   - todo: cose che chi usa il programma DEVE fare dopo l'aggiornamento (vanno in cima, numerate).
+ *     Vuoto se non c'è niente da fare. Ogni passo: { id, it, en, action? }.
+ *     id: uguale tra versioni diverse se è lo stesso compito (così compare una volta sola).
+ *     action: dove porta il tasto accanto al passo: 'presets' (inquadrature) | 'calib' (taratura).
+ *   - changes: 3–6 righe semplici, senza termini tecnici: { it, en }.
+ * test/whatsnew.test.js fallisce se la versione di package.json non ha la sua voce. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.WHATSNEW = api;
+}(typeof self !== 'undefined' ? self : this, () => {
+  'use strict';
+
+  const ENTRIES = [
+    {
+      version: '1.5.8',
+      todo: [],
+      changes: [
+        {
+          it: 'Dopo ogni aggiornamento compare questo avviso: cosa cambia e, se c’è qualcosa da fare, i passi in cima.',
+          en: 'After every update this notice appears: what has changed and, if there is something to do, the steps at the top.',
+        },
+        {
+          it: 'Lo ritrovi quando vuoi in Impostazioni › Generale › «Novità di questa versione» (sul Mac anche nel menu Aiuto).',
+          en: 'You can open it again any time in Settings › General › “What’s new in this version” (on the Mac also in the Help menu).',
+        },
+        {
+          it: 'Quando esce una nuova versione, l’avviso per scaricarla ricorda che dopo l’installazione ti diciamo cosa cambia.',
+          en: 'When a new version comes out, the download notice reminds you that after installing we tell you what has changed.',
+        },
+      ],
+    },
+    {
+      version: '1.5.7',
+      todo: [
+        {
+          id: 'resave-presets',
+          action: 'presets',
+          it: 'Risalva le inquadrature, così ricordano da che parte arrivare: su ognuna «Modifica», poi «Porta la camera qui», ritocca se serve e salva la posizione.',
+          en: 'Save your presets again, so they remember which side to arrive from: on each one “Edit”, then “Move the camera here”, adjust if needed and save the position.',
+        },
+        {
+          id: 'calibrate',
+          action: 'calib',
+          it: 'Quando la camera non è in diretta, fai «Tara la telecamera» in Impostazioni › Telecamera: dura circa un minuto e mezzo e la camera si muove da sola.',
+          en: 'When the camera is not live, run “Calibrate the camera” in Settings › Camera: it takes about a minute and a half and the camera moves by itself.',
+        },
+      ],
+      changes: [
+        {
+          it: 'Le inquadrature tornano nello stesso punto, da qualunque posizione parta la camera.',
+          en: 'Presets go back to the same spot, wherever the camera starts from.',
+        },
+        {
+          it: '«Lento» parte sempre ed è fluido, senza scatti, anche con le camere più economiche.',
+          en: '“Slow” always starts and moves smoothly, without jerks, even with cheaper cameras.',
+        },
+        {
+          it: 'Un clic sulle frecce sposta la camera di poco, ma la sposta davvero.',
+          en: 'One click on the arrows moves the camera a little, but it really moves it.',
+        },
+        {
+          it: 'Se un’inquadratura non arriva esatta, PTZ Hub te lo dice invece di tacere.',
+          en: 'If a preset does not land exactly, PTZ Hub tells you instead of staying silent.',
+        },
+        {
+          it: 'Nuova taratura: PTZ Hub impara come si muove la tua camera e si regola da solo.',
+          en: 'New calibration: PTZ Hub learns how your camera moves and adjusts itself.',
+        },
+        {
+          it: 'Velocità di Lento e Veloce regolabili, e un registro dei comandi da mandarci se qualcosa non va.',
+          en: 'Adjustable Slow and Fast speeds, and a command log to send us if something goes wrong.',
+        },
+      ],
+    },
+  ];
+
+  // chi aggiorna da una versione che non ricordava ancora le novità viste (fino alla 1.5.7)
+  // vede le voci dalla 1.5.7 in poi
+  const LEGACY_SEEN = '1.5.6';
+
+  function parse(v) {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i.exec(String(v || '').trim());
+    if (!m) return null;
+    return { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] || '' };
+  }
+
+  // > 0 se a è più recente di b (1.5.10 > 1.5.9; 1.5.8-beta.1 < 1.5.8); 0 se non si riconosce
+  function compare(a, b) {
+    const x = parse(a);
+    const y = parse(b);
+    if (!x || !y) return 0;
+    for (let i = 0; i < 3; i += 1) if (x.n[i] !== y.n[i]) return x.n[i] - y.n[i];
+    if (x.pre === y.pre) return 0;
+    if (!x.pre) return 1;
+    if (!y.pre) return -1;
+    const pa = x.pre.split('.');
+    const pb = y.pre.split('.');
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+      if (pa[i] === undefined) return -1;
+      if (pb[i] === undefined) return 1;
+      const na = /^\d+$/.test(pa[i]);
+      const nb = /^\d+$/.test(pb[i]);
+      if (na && nb && Number(pa[i]) !== Number(pb[i])) return Number(pa[i]) - Number(pb[i]);
+      if (na !== nb) return na ? -1 : 1;
+      if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+    }
+    return 0;
+  }
+
+  // versione senza «-beta.1»: una pre-release mostra le novità della versione a cui porta
+  const core = (v) => { const p = parse(v); return p ? p.n.join('.') : ''; };
+
+  // voci con from < versione <= current, dalla più recente
+  function entriesBetween(from, current, entries = ENTRIES) {
+    const top = core(current);
+    if (!top) return [];
+    return entries
+      .filter((e) => parse(e.version) && compare(e.version, top) <= 0 && (!from || compare(e.version, from) > 0))
+      .sort((a, b) => compare(b.version, a.version));
+  }
+
+  // passi «Da fare» di più versioni, senza doppioni (stesso id o stesso testo: resta il più recente)
+  function mergeTodo(list) {
+    const seen = new Set();
+    const out = [];
+    for (const e of list) {
+      for (const td of e.todo || []) {
+        const key = td.id || td.it;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ ...td, version: e.version });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Cosa fare all'avvio.
+   *  current: versione del programma; seen: settings.seenVersion; hasData: esistono già
+   *  impostazioni con una telecamera configurata (cioè non è un'installazione nuova).
+   * Ritorna { show, markSeen, fresh, from, versions, todo }:
+   *  - fresh: installazione nuova → niente finestra, la versione si segna come vista dopo il primo avvio
+   *  - show: c'è almeno una voce da mostrare
+   *  - markSeen: la versione è più nuova di quella vista (si segna vista con «Ho capito», o subito se
+   *    non c'è niente da mostrare)
+   */
+  function plan({ current, seen, hasData, entries = ENTRIES }) {
+    const none = { show: false, markSeen: false, fresh: false, from: null, versions: [], todo: [] };
+    if (!parse(current)) return none;
+    if (!parse(seen)) {
+      if (!hasData) return { ...none, fresh: true, markSeen: true };
+      seen = LEGACY_SEEN; // eslint-disable-line no-param-reassign
+    }
+    if (compare(current, seen) <= 0) return none; // già vista, o programma più vecchio di quella vista
+    const versions = entriesBetween(seen, current, entries);
+    return {
+      show: versions.length > 0, markSeen: true, fresh: false, from: seen, versions, todo: mergeTodo(versions),
+    };
+  }
+
+  // riapertura a mano (menu Aiuto, Impostazioni › Generale): le stesse voci viste con l'ultimo
+  // aggiornamento (dalla versione di partenza ricordata), altrimenti solo la versione corrente
+  function forReopen({ current, seenFrom, entries = ENTRIES }) {
+    let versions = parse(seenFrom) ? entriesBetween(seenFrom, current, entries) : [];
+    if (!versions.length) versions = entries.filter((e) => core(e.version) === core(current));
+    if (!versions.length) versions = entriesBetween(null, current, entries).slice(0, 1);
+    return { versions, todo: mergeTodo(versions) };
+  }
+
+  // testo nella lingua scelta (l'italiano se manca)
+  const text = (item, lang) => (item && (item[lang] || item.it)) || '';
+
+  return {
+    ENTRIES, LEGACY_SEEN, parse, compare, core, entriesBetween, mergeTodo, plan, forReopen, text,
+  };
+}));

@@ -64,6 +64,10 @@ const DEFAULT_SETTINGS = {
   // «Centra qui»: taratura misurata per camera (fattori per asse e fascia di zoom, vedi shared/center.js)
   centerCal: {},
   bounds: null, // posizione e dimensioni della vista completa
+  // finestra «Novità» (shared/whatsnew.js): ultima versione di cui si sono viste le novità e
+  // versione da cui si partiva quella volta (per riaprire le stesse voci). Vuota = mai vista
+  seenVersion: '',
+  seenFrom: '',
 };
 
 const VIEW_MODES = ['full', 'compact', 'side'];

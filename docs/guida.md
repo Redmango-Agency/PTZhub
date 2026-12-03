@@ -115,6 +115,12 @@ In **Impostazioni › Telecamera** ci sono tre parti nuove (dalla 1.5.7).
 
 PTZ Hub controlla da solo se c'è una versione nuova (all'avvio e ogni 6 ore) e lo segnala in alto con **Scarica la …**: si apre la pagina da cui scaricare l'installer. Non installa niente da solo.
 
+Dopo l'installazione, al primo avvio compare la finestra **Novità della versione …**:
+- in cima, se c'è qualcosa da fare, il riquadro **Da fare adesso** con i passi numerati (per esempio dopo la 1.5.7: risalvare le inquadrature e fare «Tara la telecamera» quando la camera non è in diretta). Il tasto accanto a ogni passo porta al punto giusto, senza muovere la camera;
+- sotto, **Cosa cambia**, in poche righe. Se hai saltato qualche versione trovi le novità di tutte, dalla più recente.
+
+**Ho capito** la chiude e non ricompare più fino alla prossima versione; con Esc si chiude (e la camera si ferma, come sempre) ma ricompare al prossimo avvio. Puoi riaprirla quando vuoi da Impostazioni › Generale › **Novità di questa versione** (sul Mac anche dal menu Aiuto). Alla prima installazione non compare. Nelle viste Compatta e Laterale non si apre: compare quando torni alla vista Completa.
+
 ## Serve ancora aiuto
 
 Apri una segnalazione su GitHub con il modello della telecamera, come è collegata (rete o USB), una foto del messaggio e, se puoi, il registro comandi e il rapporto della taratura (Impostazioni › Telecamera): <https://github.com/Redmango-Agency/PTZhub/issues>

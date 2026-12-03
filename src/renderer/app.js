@@ -1336,6 +1336,7 @@ function applyView(v) {
   if (prevMode !== v.mode) {
     if (v.mode !== 'full') stopManualOnly(); // manda lo stop se un movimento manuale era in corso
     applyPreviewSource();
+    if (v.mode === 'full' && wnPending) setTimeout(maybeShowWhatsNew, 400);
   }
 }
 
@@ -2181,7 +2182,7 @@ function updateText(st) {
   if (!st) return '';
   switch (st.state) {
     case 'checking': return t('up.checking');
-    case 'available': return t('up.newer', { v: st.latest });
+    case 'available': return `${t('up.newer', { v: st.latest })} · ${t('up.afterInstall')}`;
     case 'current': return t('up.current', { v: st.current || info.version });
     case 'none': return t('up.none');
     case 'error': return t('up.error', { error: st.detail || '' });
@@ -2216,6 +2217,146 @@ $('#btnCheckUpdate').addEventListener('click', async () => {
   updateDismissed = false;
   renderUpdate(r);
 });
+
+// ---------------------------------------------------------------------------
+// Novità dopo un aggiornamento (testi e regole in src/shared/whatsnew.js). La finestra compare al
+// primo avvio con una versione nuova, solo nella vista Completa e mai sopra il primo avvio guidato;
+// non muove mai la camera. «Ho capito» la segna come vista; Esc la chiude e ferma la camera, come sempre.
+
+const WN = window.WHATSNEW;
+let wnPending = null; // novità da mostrare appena si è nella vista Completa
+let wnFresh = false; // installazione nuova: la versione si segna vista alla fine del primo avvio
+let wnShown = null; // voci nella finestra aperta ({ versions, todo, from, auto })
+let wnCompactToast = false;
+
+function renderWhatsNew(p) {
+  const lang = info.lang;
+  const v = info.version;
+  $('#wnTitle').textContent = t('wn.title', { v: WN.core(v) || v });
+  $('#wnLead').hidden = p.versions.length < 2;
+  $('#wnTodo').hidden = !p.todo.length;
+  $('#wnTodoList').innerHTML = p.todo.map((td) => {
+    const btn = td.action === 'presets' ? 'wn.goPresets' : td.action === 'calib' ? 'wn.goCalib' : '';
+    return `<li><p>${esc(WN.text(td, lang))}</p>${btn
+      ? `<button type="button" class="btn-secondary small" data-wn-action="${td.action}">${esc(t(btn))}</button>` : ''}</li>`;
+  }).join('');
+  const many = p.versions.length > 1;
+  $('#wnChanges').innerHTML = p.versions.map((e) => `${many ? `<h3>${esc(t('wn.version', { v: e.version }))}</h3>` : ''}`
+    + `<ul>${(e.changes || []).map((c) => `<li>${esc(WN.text(c, lang))}</li>`).join('')}</ul>`).join('');
+  $('#wnAll').hidden = !info.hasProject;
+}
+
+function openWhatsNew(p, auto) {
+  if (!p || !p.versions || !p.versions.length) return;
+  wnShown = { ...p, auto: !!auto };
+  renderWhatsNew(p);
+  const dlg = $('#dlgNews');
+  if (!dlg.open) dlg.showModal();
+  dlg.querySelector('.news-body').scrollTop = 0;
+  $('#wnOk').focus();
+}
+
+// all'avvio o tornando alla vista Completa: si mostra solo se non c'è altro davanti
+function maybeShowWhatsNew() {
+  if (!wnPending) return;
+  if (view.mode !== 'full') {
+    // vista Compatta: solo un rimando alla Completa (nella Laterale la finestra è nascosta)
+    if (view.mode === 'compact' && !wnCompactToast) {
+      wnCompactToast = true;
+      toast(t('wn.compact', { v: WN.core(info.version) }), 'info', 9000);
+    }
+    return;
+  }
+  if (pageOpen() || editor || anyDialogOpen()) return;
+  const p = wnPending;
+  wnPending = null;
+  openWhatsNew(p, true);
+}
+
+async function markWhatsNewSeen(from) {
+  try {
+    const r = await ptz.whatsNewSeen(from || '');
+    settings.seenVersion = r.seenVersion;
+    settings.seenFrom = r.seenFrom;
+  } catch (_) { /* si riproverà al prossimo avvio */ }
+  renderWhatsNewNote();
+}
+
+function renderWhatsNewNote() {
+  $('#wnNote').textContent = t('wn.menuNote', { v: WN.core(info.version) || info.version });
+}
+
+// decisione all'avvio (dopo aver capito se parte il primo avvio guidato)
+function startWhatsNew(wizardOpen) {
+  renderWhatsNewNote();
+  const p = WN.plan({ current: info.version, seen: settings.seenVersion, hasData: !wizardOpen && camConfigured(settings.camera) });
+  if (wizardOpen) {
+    // primo avvio (o telecamera mai configurata): niente novità sopra la procedura guidata
+    wnFresh = true;
+    return;
+  }
+  if (p.show) {
+    wnPending = p;
+    maybeShowWhatsNew();
+  } else if (p.markSeen) {
+    markWhatsNewSeen(p.from);
+  }
+}
+
+function closeWhatsNew(seen) {
+  const dlg = $('#dlgNews');
+  const shown = wnShown;
+  if (dlg.open) dlg.close();
+  wnShown = null;
+  if (seen && shown) markWhatsNewSeen(shown.auto ? shown.from : (settings.seenFrom || shown.from));
+}
+
+$('#wnOk').addEventListener('click', () => closeWhatsNew(true));
+$('#wnAll').addEventListener('click', () => ptz.openReleaseNotes());
+$('#wnStop').addEventListener('click', () => stopAll());
+// Esc: chiude senza segnarla vista (ricompare al prossimo avvio) e ferma la camera, come Esc ovunque
+$('#dlgNews').addEventListener('cancel', (e) => {
+  e.preventDefault();
+  stopAll();
+  closeWhatsNew(false);
+});
+// i tasti portano al punto giusto senza muovere la camera; la finestra torna al prossimo avvio
+// finché non si preme «Ho capito» (si riapre anche da Impostazioni › Generale)
+$('#wnTodoList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-wn-action]');
+  if (!b) return;
+  const action = b.dataset.wnAction;
+  closeWhatsNew(false);
+  const flash = (el) => {
+    if (!el) return;
+    el.classList.remove('wn-flash');
+    void el.offsetWidth; // eslint-disable-line no-void
+    el.classList.add('wn-flash');
+    setTimeout(() => el.classList.remove('wn-flash'), 2600);
+  };
+  if (action === 'calib') {
+    if (!document.body.classList.contains('settings-open')) openSettings('camera');
+    else showSection('camera');
+    requestAnimationFrame(() => {
+      $('#sCalib').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      flash($('#sCalib .list'));
+    });
+    toast(t('wn.calibHint'), 'info', 8000);
+  } else if (action === 'presets') {
+    if (document.body.classList.contains('settings-open')) closeSettings();
+    requestAnimationFrame(() => {
+      $('#presetsCard').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      flash($('#presetsCard'));
+    });
+    toast(t('wn.presetsHint'), 'info', 9000);
+  }
+});
+// riapertura a mano: Impostazioni › Generale e (sul Mac) menu Aiuto
+function reopenWhatsNew() {
+  const p = WN.forReopen({ current: info.version, seenFrom: settings.seenFrom });
+  openWhatsNew({ ...p, from: settings.seenFrom || null }, false);
+}
+$('#btnWhatsNew').addEventListener('click', reopenWhatsNew);
 
 // ---------------------------------------------------------------------------
 // Comandi esterni: pannello OBS, indirizzi per Stream Deck/Companion, tasti globali
@@ -2485,6 +2626,8 @@ function openWizard() {
 function closeWizard() {
   document.body.classList.remove('wizard-open');
   renderAll();
+  // installazione nuova: la versione di oggi si segna come vista (le novità non servono)
+  if (wnFresh) { wnFresh = false; markWhatsNewSeen(''); }
 }
 
 function wzSetSearch(kind, title, sub) {
@@ -3009,8 +3152,16 @@ function renderAll() {
   });
 
   // primo avvio di questo account: la procedura guidata trova la telecamera
-  if (!camConfigured(settings.camera)) {
+  const wizard = !camConfigured(settings.camera);
+  if (wizard) {
     if (view.mode !== 'full') applyView(await ptz.setView('full'));
     openWizard();
   }
+  // novità dopo un aggiornamento (mai sopra la procedura guidata)
+  startWhatsNew(wizard);
+  ptz.onWhatsNewOpen(() => {
+    if (document.body.classList.contains('wizard-open') || editor) return;
+    if (document.body.classList.contains('settings-open')) closeSettings();
+    reopenWhatsNew();
+  });
 })();

@@ -115,6 +115,12 @@ You can also enter or change the user name and password later: **Settings › Ca
 
 PTZ Hub checks for a new version by itself (at start and every 6 hours) and shows **Download …** at the top: it opens the page with the installer. It never installs anything by itself.
 
+After installing, the **What's new in version …** window appears at the first start:
+- at the top, if there is something to do, the **To do now** box with numbered steps (for example after 1.5.7: save your presets again and run “Calibrate the camera” when the camera is not live). The button next to each step takes you to the right place, without moving the camera;
+- below, **What has changed**, in a few lines. If you skipped some versions you see what's new in all of them, latest first.
+
+**Got it** closes it and it won't come back until the next version; Esc closes it (and stops the camera, as always) but it comes back at the next start. You can open it again any time from Settings › General › **What's new in this version** (on the Mac also from the Help menu). It does not appear on a fresh install. It does not open in the Compact and Side views: it appears when you go back to the Full view.
+
 ## Still need help
 
 Open an issue on GitHub with the camera model, how it is connected (network or USB), a photo of the message and, if you can, the command log and the calibration report (Settings › Camera): <https://github.com/Redmango-Agency/PTZhub/issues>

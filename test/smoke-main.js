@@ -7,6 +7,9 @@
 //  - PTZ_SMOKE=usb (con XDG_CONFIG_HOME vuota e la camera finta di Chromium:
 //    --use-fake-device-for-media-stream --use-fake-ui-for-media-stream): camera comandata via USB
 //  - PTZ_SMOKE=usb-noptz: come sopra, ma senza il permesso pan/tilt/zoom (camera che non li accetta)
+//  - PTZ_SMOKE=whatsnew (impostazioni con una camera già configurata): finestra «Novità» dopo un
+//    aggiornamento. PTZ_WN_EXPECT=show (compare, «Ho capito» la segna vista) | hide (non deve comparire)
+//    | compact (avvio nella vista Compatta: solo un rimando, compare tornando alla Completa)
 const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, session } = require('electron');
@@ -101,6 +104,7 @@ async function run(win) {
     else if (MODE === 'startup') await runStartup(win, js, waitFor, result);
     else if (MODE === 'usb') await runUsb(win, js, waitFor, result);
     else if (MODE === 'usb-noptz') await runUsbNoPtz(win, js, waitFor, result);
+    else if (MODE === 'whatsnew') await runWhatsNew(win, js, waitFor, result);
     else await runMain(win, js, waitFor, result);
     result.untranslated = await js(UNTRANSLATED);
     result.lang = await js('document.documentElement.lang');
@@ -123,6 +127,9 @@ async function run(win) {
 
 async function runMain(win, js, waitFor, result) {
   await sleep(4500);
+  // impostazioni senza seenVersion: compare la finestra «Novità» (provata a fondo in PTZ_SMOKE=whatsnew)
+  result.whatsNewAtStart = await js("document.querySelector('#dlgNews').open");
+  if (result.whatsNewAtStart) { await js("document.querySelector('#wnOk').click()"); await sleep(400); }
   win.setBounds({ x: 40, y: 30, width: 1280, height: 820 });
   await sleep(600);
   result.camLabel = await js("document.querySelector('#camLabel').textContent + ' | ' + document.querySelector('#camDetail').textContent");
@@ -546,6 +553,7 @@ async function runWizard(win, js, waitFor, result) {
   win.setBounds({ x: 40, y: 30, width: 1280, height: 820 });
   await sleep(1500);
   result.wizardOpen = await js("document.body.classList.contains('wizard-open')");
+  result.whatsNewOverWizard = await js("document.querySelector('#dlgNews').open"); // deve essere false
   await shot(win, 'w1-benvenuto-ricerca');
   await waitFor("!document.querySelector('#wzSearchIcon .spinner')", 30000);
   result.searchTitle = await js("document.querySelector('#wzSearchTitle').textContent + ' | ' + document.querySelector('#wzSearchSub').textContent");
@@ -580,6 +588,8 @@ async function runWizard(win, js, waitFor, result) {
   await js("document.querySelector('#wzOpen').click()");
   await sleep(2500);
   result.wizardClosed = await js("!document.body.classList.contains('wizard-open')");
+  result.whatsNewAfterWizard = await js("document.querySelector('#dlgNews').open"); // installazione nuova: false
+  result.seenAfterWizard = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'impostazioni.json'), 'utf8')).seenVersion;
   result.emptyState = await js("document.querySelector('.empty-state')?.innerText");
   result.camLabel = await js("document.querySelector('#camLabel').textContent + ' | ' + document.querySelector('#camDetail').textContent");
   await shot(win, 'w6-regia-vuota');
@@ -629,6 +639,7 @@ async function wizardPickUsb(win, js, waitFor, result) {
   win.setBounds({ x: 40, y: 30, width: 1280, height: 820 });
   await sleep(1200);
   result.wizardOpen = await js("document.body.classList.contains('wizard-open')");
+  result.whatsNewOverWizard = await js("document.querySelector('#dlgNews').open"); // deve essere false
   await waitFor("!document.querySelector('#wzSearchIcon .spinner')", 40000);
   result.searchTitle = await js("document.querySelector('#wzSearchTitle').textContent");
   if (await js("document.querySelector('#wzUsb').hidden")) await js("document.querySelector('#wzUsbBtn').click()");
@@ -947,6 +958,83 @@ async function runUsbNoPtz(win, js, waitFor, result) {
   result.saveToast = await js("[...document.querySelectorAll('.toast .tt')].map((x) => x.textContent)");
   await shot(win, 'n3-regia-senza-ptz');
   await js("document.querySelector('#edCancel').click()");
+  await sleep(300);
+}
+
+// ---------------------------------------------------------------------------
+// Finestra «Novità» dopo un aggiornamento
+
+async function runWhatsNew(win, js, waitFor, result) {
+  const expect = process.env.PTZ_WN_EXPECT || 'show';
+  const tag = process.env.PTZ_WN_TAG || expect;
+  const settingsFile = path.join(app.getPath('userData'), 'impostazioni.json');
+  const readSeen = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8')).seenVersion;
+  win.setBounds({ x: 20, y: 20, width: 960, height: 640 });
+  await sleep(3000);
+  const isOpen = () => js("document.querySelector('#dlgNews').open");
+  result.expect = expect;
+  result.seenBefore = readSeen();
+  result.openAtStart = await isOpen();
+  if (expect === 'compact') {
+    result.startView = await js("document.body.classList.contains('compact') ? 'compact' : 'full'");
+    result.toasts = await js("[...document.querySelectorAll('.toast .tt')].map((x) => x.textContent)");
+    await shot(win, `wn-${tag}-compatta`);
+    await js("window.ptz.setView('full')");
+    await sleep(1500);
+    result.openAfterFull = await isOpen();
+  }
+  if (expect === 'hide') { await shot(win, `wn-${tag}`); return; }
+  if (!(await isOpen())) return;
+  await sleep(400);
+  result.title = await js("document.querySelector('#wnTitle').textContent");
+  // «Da fare» in cima, prima di «Cosa cambia», con i passi numerati e i tasti
+  result.todoFirst = await js(`(() => {
+    const todo = document.querySelector('#wnTodo'); const ch = document.querySelector('.news-changes');
+    return !todo.hidden && todo.getBoundingClientRect().top < ch.getBoundingClientRect().top;
+  })()`);
+  result.todo = await js("[...document.querySelectorAll('#wnTodoList li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())");
+  result.todoButtons = await js("[...document.querySelectorAll('#wnTodoList [data-wn-action]')].map((b) => b.dataset.wnAction + ':' + b.textContent)");
+  result.versionsShown = await js("[...document.querySelectorAll('#wnChanges h3')].map((h) => h.textContent)");
+  result.changes = await js("[...document.querySelectorAll('#wnChanges li')].map((li) => li.textContent)");
+  result.footer = await js("[...document.querySelectorAll('#dlgNews .sheet-foot button')].filter((b) => !b.hidden).map((b) => b.textContent)");
+  // tutto dentro la finestra 960×640: niente testi tagliati, piede visibile
+  result.overflow = await js(OVERFLOW);
+  result.fits = await js(`(() => {
+    const d = document.querySelector('#dlgNews').getBoundingClientRect();
+    const f = document.querySelector('#dlgNews .sheet-foot').getBoundingClientRect();
+    return d.top >= 0 && d.bottom <= innerHeight && f.bottom <= d.bottom + 1;
+  })()`);
+  await shot(win, `wn-${tag}`);
+  // la camera non si è mossa: nessun comando partito all'apertura
+  result.untranslatedDialog = await js(UNTRANSLATED);
+  if (process.env.PTZ_WN_ACTION === 'calib') {
+    await js("document.querySelector('[data-wn-action=\"calib\"]').click()");
+    await sleep(900);
+    result.afterCalib = await js("({ settings: document.body.classList.contains('settings-open'), dialog: document.querySelector('#dlgNews').open, calibRunning: !document.querySelector('#calRun').hidden })");
+    await shot(win, `wn-${tag}-taratura`);
+    result.seenAfterAction = readSeen();
+    return;
+  }
+  await js("document.querySelector('#wnOk').click()");
+  await sleep(600);
+  result.closedByOk = !(await isOpen());
+  result.seenAfter = readSeen();
+  // riapribile da Impostazioni › Generale
+  await js("document.querySelector('#btnSettings').click()");
+  await sleep(400);
+  await js("document.querySelector('.s-link[data-sec=\"general\"]').click()");
+  await sleep(300);
+  result.reopenRow = await js("document.querySelector('#wnNote').textContent");
+  await js("document.querySelector('#btnWhatsNew').click()");
+  await sleep(500);
+  result.reopened = await isOpen();
+  result.reopenTitle = await js("document.querySelector('#wnTitle').textContent");
+  // Esc chiude
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await sleep(400);
+  result.closedByEsc = !(await isOpen());
+  await js("document.querySelector('#btnCancelSettings').click()");
   await sleep(300);
 }
 

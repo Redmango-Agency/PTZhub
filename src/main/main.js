@@ -661,6 +661,28 @@ function checkUpdatesOnFocus() {
   runUpdateCheck();
 }
 
+// Mac: menu in alto (Esci ⌘Q, Copia/Incolla nei campi di testo) e menu Aiuto nella lingua dell'app
+function buildMacMenu() {
+  if (!IS_MAC) return;
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }, {
+    role: 'help',
+    label: t('menu.help'),
+    submenu: [
+      { label: t('wn.menu'), click: () => openWhatsNewFromMenu() },
+      { label: t('menu.guide'), click: () => shell.openExternal(`https://github.com/Redmango-Agency/PTZhub/blob/main/docs/${I18N.getLang() === 'en' ? 'guide.md' : 'guida.md'}`) },
+    ],
+  }]));
+}
+
+// menu Aiuto › Novità di questa versione: dalla vista ridotta si torna alla Completa
+async function openWhatsNewFromMenu() {
+  if (!win || win.isDestroyed()) return;
+  if (currentMode !== 'full') await setView('full');
+  win.show();
+  win.focus();
+  sendMain('whatsnew:open');
+}
+
 // pagina del progetto su GitHub (solo se il repository è configurato e valido)
 function projectUrl() {
   if (!UPDATE_REPO) return '';
@@ -712,7 +734,9 @@ function registerIpc() {
     const p = { ...(partial || {}) };
     delete p.view; // la vista si cambia solo con app:setView / app:setSide
     const s = store.saveSettings(p);
+    const langBefore = I18N.getLang();
     I18N.setLang(I18N.resolve(s.language, app.getLocale()));
+    if (I18N.getLang() !== langBefore) buildMacMenu();
     if (JSON.stringify(s.camera) !== before) startCamera();
     if (pvKey(s.preview) !== beforePrev) startPreview();
     applyOnTop();
@@ -1012,6 +1036,21 @@ function registerIpc() {
     return true;
   });
 
+  // finestra «Novità»: la versione vista è sempre quella del programma (la pagina indica solo da dove partiva)
+  ipcMain.handle('whatsnew:seen', (_e, from) => {
+    const f = updates.parseVersion(from) ? String(from) : '';
+    store.saveSettings({ seenVersion: APP_VERSION, seenFrom: f });
+    return { seenVersion: store.settings.seenVersion, seenFrom: store.settings.seenFrom };
+  });
+  // «Tutte le novità»: pagina della release di questa versione sul repository del programma
+  ipcMain.handle('app:openReleaseNotes', () => {
+    if (!UPDATE_REPO) return false;
+    const url = `https://github.com/${UPDATE_REPO}/releases/tag/v${APP_VERSION}`;
+    if (!updates.isSafeReleaseUrl(url, UPDATE_REPO) || !updates.parseVersion(APP_VERSION)) return false;
+    shell.openExternal(url);
+    return true;
+  });
+
   ipcMain.handle('app:openProject', () => {
     const url = projectUrl();
     if (!url) return false;
@@ -1037,16 +1076,13 @@ app.on('activate', () => {
 
 app.whenReady().then(() => {
   if (!gotLock) return;
-  if (IS_MAC) {
-    // sul Mac serve il menu in alto: Esci (⌘Q) e Copia/Incolla nei campi di testo
-    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
-  }
   for (const ev of ['display-removed', 'display-added', 'display-metrics-changed']) {
     screen.on(ev, () => setTimeout(relayoutReducedViews, 300));
   }
   const sharedDefaults = path.join(path.dirname(process.execPath), 'ptz-defaults.json');
   store = new Store(app.getPath('userData'), sharedDefaults, os.userInfo().username);
   I18N.setLang(I18N.resolve(store.settings.language, app.getLocale()));
+  buildMacMenu();
   // modo di accesso ONVIF che ha funzionato per ogni camera (Dahua con l'orologio sbagliato e simili):
   // si ricorda per non ripetere tentativi sbagliati, che alcune camere puniscono bloccando l'utente
   setAuthHints(store.settings.onvifAuth);

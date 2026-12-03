@@ -35,7 +35,7 @@
       <div class="edit-pill" id="editPill"><span data-icon="pencil"></span><span data-i18n="ed.mode"></span></div>
       <div class="account" id="accountBox"><span data-icon="user"></span><span><span data-i18n="top.account"></span> <b id="account"></b></span></div>
       <div class="update-pill" id="updatePill" hidden>
-        <button id="btnUpdate" class="up-link" data-i18n-title="up.availableTitle"><span data-icon="download"></span><span id="btnUpdateText"></span></button>
+        <button id="btnUpdate" class="up-link" data-i18n-title="up.availableTitle2"><span data-icon="download"></span><span id="btnUpdateText"></span><span class="up-note" data-i18n="up.afterInstall"></span></button>
         <button id="btnUpdateLater" class="up-x" data-icon="x" data-i18n-title="up.later" data-i18n-label="up.later"></button>
       </div>
       <div class="spacer"></div>
@@ -560,6 +560,10 @@
                 <span class="row-label two"><span id="updVersion"></span><small id="updStatus"></small></span>
                 <button type="button" class="btn-tool" id="btnCheckUpdate" data-i18n="up.checkNow"></button>
               </div>
+              <div class="row">
+                <span class="row-label two"><span data-i18n="wn.menu"></span><small id="wnNote"></small></span>
+                <button type="button" class="btn-tool" id="btnWhatsNew" data-i18n="wn.open"></button>
+              </div>
             </div>
           </section>
           <section class="group">
@@ -802,6 +806,31 @@
     </div>
   </dialog>
 
+  <!-- Novità dopo un aggiornamento (testi in src/shared/whatsnew.js): «Da fare» in cima, poi «Cosa cambia».
+       Non muove mai la camera; Esc la chiude e ferma la camera come sempre -->
+  <dialog id="dlgNews" class="sheet narrow news">
+    <div class="sheet-head">
+      <div class="sheet-title"><span class="news-badge" data-icon="download"></span><h1 id="wnTitle"></h1></div>
+      <p class="lead small" id="wnLead" hidden data-i18n="wn.leadMany"></p>
+    </div>
+    <div class="news-body">
+      <section class="news-todo" id="wnTodo" hidden>
+        <h2><span data-icon="warnDot"></span><span data-i18n="wn.todo"></span></h2>
+        <ol id="wnTodoList"></ol>
+      </section>
+      <section class="news-changes">
+        <h2 data-i18n="wn.changes"></h2>
+        <div id="wnChanges"></div>
+      </section>
+    </div>
+    <div class="sheet-foot">
+      <button type="button" class="news-stop" id="wnStop" data-i18n="a.stop" data-i18n-title="wn.stopTitle"></button>
+      <button type="button" class="link-btn" id="wnAll" data-i18n="wn.all"></button>
+      <div class="spacer"></div>
+      <button type="button" class="btn-primary" id="wnOk" data-i18n="wn.ok"></button>
+    </div>
+  </dialog>
+
   <!-- Conferme (eliminare, nuova chiave, importare…) -->
   <dialog id="dlgConfirm" class="confirm">
     <span class="cf-icon" id="cfIcon"></span>
@@ -817,6 +846,7 @@
   <script src="../shared/uvc-caps.js"></script>
   <script src="../shared/center.js"></script>
   <script src="../shared/motion.js"></script>
+  <script src="../shared/whatsnew.js"></script>
   <script src="common.js"></script>
   <script src="app.js"></script>
 </body>

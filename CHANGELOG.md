@@ -4,6 +4,15 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 
 ## [Non ancora pubblicata]
 
+## [1.5.8] — 2026-12-03
+
+### Aggiunto
+- **Novità dopo ogni aggiornamento**: al primo avvio con una versione nuova compare una finestra semplice «Novità della versione …». In cima, se c'è qualcosa da fare, il riquadro **Da fare adesso** con i passi numerati e un tasto che porta al punto giusto (senza mai muovere la camera); sotto, **Cosa cambia** in poche righe. Chi ha saltato più versioni vede le cose da fare di tutte (senza doppioni) e le novità raggruppate, dalla più recente. Chi passa dalla 1.5.6 o dalla 1.5.7 vede quindi le due cose da fare della 1.5.7: risalvare le inquadrature e fare «Tara la telecamera».
+- «Ho capito» la chiude e la segna come vista; Esc la chiude e ferma la camera come sempre (ricompare al prossimo avvio). Non compare alla prima installazione, né sopra il primo avvio guidato, né nelle viste Compatta e Laterale (lì un avviso rimanda alla vista Completa). Si riapre da Impostazioni › Generale › «Novità di questa versione» e, sul Mac, dal menu Aiuto; «Tutte le novità» apre la pagina della versione su GitHub.
+
+### Cambiato
+- L'avviso di nuova versione disponibile ricorda che dopo l'installazione PTZ Hub dice cosa cambia. Come sempre non scarica e non installa niente da solo.
+
 ## [1.5.7] — 2026-12-03
 
 ### Corretto
@@ -144,7 +153,8 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Inquadrature con editor dedicato, salvate per ogni account Windows, con esportazione e importazione.
 - Ricerca automatica della telecamera e del flusso video, installer per Windows.
 
-[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.7...HEAD
+[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.8...HEAD
+[1.5.8]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.8
 [1.5.7]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.7
 [1.5.6]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.6
 [1.5.5]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.5
