@@ -525,6 +525,38 @@ async function run() {
     log(`   velocità stimate: ${legs.map((l) => `${l.axis} ${l.deg}° in ${(l.ms / 1000).toFixed(1)} s ≈ ${l.degPerS}°/s`).join('; ')}`);
   });
 
+  // ---- per uno STOP vero e per l'attesa minima tra pan e tilt ----
+
+  await step(20, 'Comando nuovo sullo STESSO asse durante il movimento', async () => {
+    const OPT = ['si è fermata più o meno lì, senza tornare indietro (come uno STOP)', 'è arrivata in fondo e poi è tornata indietro', 'è arrivata in fondo ed è rimasta lì', 'altro / non so'];
+    await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: 'prova 20' });
+    console.log('   Mando pan +80 e, dopo 1,5 s, pan +30 (circa dove dovrebbe trovarsi in quel momento).');
+    await raw({ pan: clampAx('pan', base.pan + 80) });
+    await sleep(1500);
+    await raw({ pan: clampAx('pan', base.pan + 30) });
+    await enter('Invio quando la camera è FERMA');
+    await ask('Pan: cosa ha fatto?', OPT);
+    await goTo({ pan: base.pan }, { moved: false, label: 'prova 20' });
+    console.log('   Ora tilt +40 e, dopo 1,5 s, tilt +15.');
+    await raw({ tilt: clampAx('tilt', base.tilt + 40) });
+    await sleep(1500);
+    await raw({ tilt: clampAx('tilt', base.tilt + 15) });
+    await enter('Invio quando la camera è FERMA');
+    await ask('Tilt: cosa ha fatto?', OPT);
+  });
+
+  for (const [id, gap] of [[21, 100], [22, 250]]) {
+    // eslint-disable-next-line no-await-in-loop
+    await step(id, `Tilt mandato ${gap} ms dopo il pan`, async () => {
+      await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: `prova ${id}` });
+      await raw({ pan: clampAx('pan', base.pan - 30) });
+      await sleep(gap);
+      await raw({ tilt: clampAx('tilt', base.tilt + 8) });
+      await enter('Invio quando la camera è FERMA');
+      await ask('Si è mossa anche in su/giù (tilt)?', ['sì, tutti e due gli assi', 'no, solo destra/sinistra', 'non so']);
+    });
+  }
+
   await step(99, 'Ritorno al punto di partenza', async () => {
     await goTo(base, { moved: true, label: 'fine' });
   });
