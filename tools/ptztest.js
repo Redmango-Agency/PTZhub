@@ -206,7 +206,7 @@ async function hold(seq, ms, every = 200) {
 
 // zoom: si legge davvero, si aspetta che la lettura resti ferma per quietMs
 async function zoomSettle(target, { timeout = 20000, quietMs = 800 } = {}) {
-  const from = current.lastCmdAt;
+  const from = target == null || !current.lastCmdAt ? Date.now() : current.lastCmdAt;
   let last = null;
   let since = Date.now();
   let moveEnd = from;
@@ -261,7 +261,7 @@ async function goTo(target, { moved = true, label = '' } = {}) {
 // ---- prove ------------------------------------------------------------------
 
 async function step(id, title, fn) {
-  if (SOLO && !SOLO.has(String(id))) return;
+  if (SOLO && !SOLO.has(String(id)) && !['0', '99'].includes(String(id))) return;
   current = { id: String(id), title, t0: Date.now(), events: [], answers: [] };
   data.steps.push(current);
   console.log(`\n━━ Prova ${id}: ${title}`);
@@ -392,11 +392,10 @@ async function run() {
     await enter('Tieni premuta la freccia SINISTRA del telecomando per circa 2 secondi, poi');
     await ask('Com\'era il movimento?', ['fluido e lento', 'fluido e veloce', 'a scatti', 'altro']);
     const z0 = (await api('dev/position')).pos.zoom;
-    if (current) current.lastCmdAt = Date.now();
-    await enter('Premi UNA volta, breve, lo zoom AVVICINA (T / +) del telecomando, poi');
-    const z1 = (await zoomSettle(null, { quietMs: 600 })).final;
-    await enter('Tieni premuto lo zoom ALLONTANA (W / −) del telecomando per circa 2 secondi, poi');
-    const z2 = (await zoomSettle(null, { quietMs: 600 })).final;
+    await enter('PRIMA premi UNA volta, breve, lo zoom AVVICINA (T / +) del telecomando, DOPO premi Invio qui');
+    const z1 = (await zoomSettle(null, { quietMs: 1000 })).final;
+    await enter('PRIMA tieni premuto lo zoom ALLONTANA (W / −) del telecomando per circa 2 secondi, DOPO premi Invio qui');
+    const z2 = (await zoomSettle(null, { quietMs: 1000 })).final;
     current.remoteZoom = { start: z0, tap: z1 - z0, hold2s: z2 - z1 };
     log(`   telecomando: tocco zoom ${z1 - z0 >= 0 ? '+' : ''}${z1 - z0}, tenuta 2 s ${z2 - z1 >= 0 ? '+' : ''}${z2 - z1} (unità USB 1–100)`);
     await goTo(base, { moved: true, label: 'dopo il telecomando' });
@@ -464,6 +463,68 @@ async function run() {
     await ask('Al comando STOP (fine dei 1,5 s) si è fermata subito?', ['sì, subito', 'dopo un po\'', 'non si è mai mossa', 'non si è fermata (premi STOP!)']);
   });
 
+
+  // ---- 1.5.10: cosa succede ai comandi mentre la testa si muove, STOP, tempi veri ----
+
+  await step(16, 'Secondo asse mandato mentre il primo si muove', async () => {
+    await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: 'prova 16' });
+    console.log('   Mando pan +80 e, mezzo secondo dopo, tilt +10.');
+    await raw({ pan: clampAx('pan', base.pan + 80) });
+    await sleep(500);
+    await raw({ tilt: clampAx('tilt', base.tilt + 10) });
+    await enter('Invio quando la camera è del tutto FERMA');
+    await ask('Alla fine si è anche ALZATA?', ['sì, si è alzata', 'no, si è mossa solo a destra/sinistra', 'non so']);
+  });
+
+  await step(17, 'STOP di PTZ Hub durante un movimento lungo', async () => {
+    await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: 'prova 17' });
+    console.log('   Mando pan −80 e, dopo un secondo, STOP.');
+    await raw({ pan: clampAx('pan', base.pan - 80) });
+    await sleep(1000);
+    await stop();
+    await enter('Invio quando la camera è FERMA');
+    await ask('Si è fermata a metà strada con STOP?', ['sì, subito', 'no, è arrivata fino in fondo', 'ha rallentato o fatto uno scatto e poi ha continuato', 'non so']);
+  });
+
+  await step(18, 'Fermare un movimento lungo con un comando a velocità', async () => {
+    await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: 'prova 18' });
+    console.log('   Mando pan +80 e, dopo un secondo, «velocità 1» e subito «velocità 0».');
+    await raw({ pan: clampAx('pan', base.pan + 80) });
+    await sleep(1000);
+    if (current) current.lastCmdAt = Date.now();
+    await api('move?x=0.05&y=0&z=0', { timeout: 3000 });
+    event('move', { x: 0.05 });
+    await sleep(150);
+    await api('move?x=0&y=0&z=0', { timeout: 3000 });
+    event('move', { x: 0 });
+    await enter('Invio quando la camera è FERMA');
+    await ask('Si è fermata a metà strada?', ['sì, subito', 'no, è arrivata fino in fondo', 'ha fatto uno scatto e poi ha continuato', 'non so']);
+  });
+
+  await step(19, 'Tempi su distanze lunghe (pan 160°, tilt 55°)', async () => {
+    await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: 'prova 19' });
+    const legs = [];
+    const leg = async (axis, from, to) => {
+      await raw({ [axis]: to });
+      const ms = await enter(`${axis} da ${from} a ${to}: Invio appena la camera si FERMA`);
+      legs.push({ axis, from, to, deg: Math.abs(to - from), ms });
+    };
+    const pA = clampAx('pan', base.pan - 80);
+    const pB = clampAx('pan', base.pan + 80);
+    await leg('pan', base.pan, pA);
+    await leg('pan', pA, pB);
+    await leg('pan', pB, base.pan);
+    const tA = clampAx('tilt', base.tilt + 30);
+    const tB = clampAx('tilt', base.tilt - 25);
+    await leg('tilt', base.tilt, tA);
+    await leg('tilt', tA, tB);
+    await leg('tilt', tB, base.tilt);
+    // tempo di reazione stimato 0,4 s
+    for (const l of legs) l.degPerS = Math.round((l.deg / Math.max(0.3, l.ms / 1000 - 0.4)) * 10) / 10;
+    current.legs = legs;
+    log(`   velocità stimate: ${legs.map((l) => `${l.axis} ${l.deg}° in ${(l.ms / 1000).toFixed(1)} s ≈ ${l.degPerS}°/s`).join('; ')}`);
+  });
+
   await step(99, 'Ritorno al punto di partenza', async () => {
     await goTo(base, { moved: true, label: 'fine' });
   });
@@ -487,6 +548,7 @@ function summary() {
     if (s.goMs != null) extra.push(`andata ${(s.goMs / 1000).toFixed(1)} s, ritorno ${(s.backMs / 1000).toFixed(1)} s`);
     if (s.zoom) extra.push(s.zoom.map((z) => `zoom→${z.target}: ${z.final} in ${(z.ms / 1000).toFixed(1)} s`).join('; '));
     if (s.zoomHold) extra.push(s.zoomHold.map((z) => `${z.name} ${z.delta > 0 ? '+' : ''}${z.delta}`).join('; '));
+    if (s.legs) extra.push(s.legs.map((l) => `${l.axis} ${l.deg}° in ${(l.ms / 1000).toFixed(1)} s ≈ ${l.degPerS}°/s`).join('; '));
     if (s.remoteZoom) extra.push(`telecomando: tocco zoom ${s.remoteZoom.tap}, tenuta 2 s ${s.remoteZoom.hold2s} (unità USB)`);
     const ans = s.answers.map((x) => `${x.question} ${x.answer}`);
     out.push(`${s.id}. ${s.title}${s.error ? ` — ERRORE ${s.error}` : ''}`);
