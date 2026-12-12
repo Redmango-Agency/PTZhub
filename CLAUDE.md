@@ -14,6 +14,7 @@ Storico completo dello sviluppo, decisioni e cose in sospeso: `storico.local.md`
 - Velocità (1.5.7): tutte da `src/shared/motion.js` (`resolveSpeeds`): regolazione a mano `settings.motion[camKey]` > taratura `settings.camProfiles[camKey].speeds` > `DEFAULTS` (VISCA Lento 3/24, Veloce 12/24, zoom 2/7 e 5/7). Niente slider in Regia: lì solo Lento/Veloce. Taratura in `src/main/calibrate.js` (la camera si muove: solo su richiesta, qualsiasi comando la interrompe via `hub.gen`); registro comandi in `src/main/cmdlog.js` (eventi `trace` dei driver).
 - Sicurezza in diretta: STOP sempre raggiungibile (Esc/Spazio, tasto rosso sotto il cerchio delle frecce e nelle Impostazioni; le viste Compatta e Laterale hanno solo le inquadrature, scelta di Daniele); la testa si ferma al rilascio, alla perdita del fuoco e alla chiusura; STOP, Home o un comando manuale interrompono un richiamo in corso.
 - Non è una regia video: il cambio tra le camere lo fa OBS. Più PTZ (solo per muoverle) è previsto per la 2.0.
+- Modalità sviluppo (1.5.9): per provare la Tenveo sul PC Windows senza toccarlo, dal Mac `node tools/ptzdev.js …` (host e chiave in `.ptzdev.json`, mai su GitHub). Non leggere posizioni «ferme» (`--still`) mentre qualcuno usa la camera: con la USB fermano il movimento a velocità.
 - Tutti i comandi passano dal centro operativo `src/main/hub.js` (app, pannello OBS, indirizzi web, tasti globali, Stream Deck), così tutti vedono la stessa inquadratura attiva.
 
 ## Dove sta cosa
@@ -21,7 +22,9 @@ Storico completo dello sviluppo, decisioni e cose in sospeso: `storico.local.md`
 src/main/main.js       finestre (Completa, Compatta, Laterale), menu, IPC, migrazione dati da «PTZ Panel», aggiornamenti
 src/main/hub.js        centro operativo: richiami annullabili (gen + cancelled), stop, comandi esterni, avvisi (warn), salvataggio verificato, taratura
 src/main/calibrate.js  taratura automatica VISCA e USB → profilo della camera (settings.camProfiles)
-src/main/cmdlog.js     registro comandi in memoria (Impostazioni › Telecamera)
+src/main/cmdlog.js     registro comandi in memoria (Impostazioni › Telecamera); since(n) per la lettura a pezzi
+src/main/devmode.js    modalità sviluppo (1.5.9): letture dalla rete sotto /api/dev/ (info, posizione senza fermare con readRaw() dei driver,
+                       registro, impostazioni senza password, taratura, valori diretti USB); spenta di default (settings.api.dev)
 src/main/visca.js      VISCA over IP (UDP 1259, TCP 5678, Sony 52381)
 src/main/onvif.js      ONVIF PTZ; accesso con più modi (AUTH_MODES: firma con ora camera/PC/locale, Digest HTTP) per le Dahua con l'orologio sbagliato, modo buono ricordato in settings.onvifAuth
 src/main/uvc.js        camera via cavo USB (UVC, provata su Windows con la Tenveo); uvc-link.js + src/renderer/uvc.* = finestra nascosta col MediaStreamTrack (Mac/Linux);
@@ -38,6 +41,7 @@ streamdeck/            plugin Stream Deck (SDK v2), test e pacchetto propri
 test/                  test con camere simulate (fake-visca anche «economica», fake-onvif con password e casi Dahua `dahua`/`digest`, fake-uvc-helper) + smoke-main.js (prova completa in Electron, con taratura)
 docs/                  guida.md / guide.md (guida per chi non è esperto, aperta da «Serve aiuto?»), comandi-esterni.md
 scripts/               fetch-ffmpeg, release-notes, ci-annotate, make-dmg-linux
+tools/                 rileva-camera.js; ptzdev.js = modalità sviluppo vista dal Mac (info, pos, watch, log --follow, calibrate, raw…)
 ```
 
 ## Comandi

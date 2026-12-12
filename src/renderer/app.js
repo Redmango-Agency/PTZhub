@@ -1488,6 +1488,8 @@ function fillSettingsForm() {
   $('#xPort').value = settings.api.port || 8765;
   $('#xLan').checked = !!settings.api.lan;
   $('#xLanWarn').hidden = !settings.api.lan;
+  $('#xDev').checked = !!settings.api.dev;
+  renderDevBox();
   $('#sUpdates').checked = !settings.updates || settings.updates.check !== false;
   segSet($('#sSide'), view.side);
   $('#sOnTop').checked = !!view.alwaysOnTop;
@@ -1873,6 +1875,7 @@ function formPartial() {
       enabled: $('#xEnable').checked,
       port: clamp(Number($('#xPort').value) || 8765, 1024, 65535),
       lan: $('#xLan').checked,
+      dev: $('#xDev').checked,
     },
     updates: { check: $('#sUpdates').checked },
     alwaysOnTop: $('#sOnTop').checked,
@@ -1931,6 +1934,7 @@ async function saveSettingsPage() {
   try {
     const r = await ptz.saveSettings(partial);
     settings = r.settings;
+    renderDevPill();
     if (r.hotkeys && !r.hotkeys.ok) {
       toast(t('s.hotkeysBusy', { keys: r.hotkeys.failed.join(', ') }), 'warn', 6000);
     }
@@ -2376,8 +2380,32 @@ function renderApiStatus(st) {
 
 const maskKey = (url) => url.replace(/k=[^&]*/, 'k=•••••••••••');
 
+// Modalità sviluppo: comando pronto da usare sull'altro computer (nella cartella di PTZ Hub)
+function devCommand(a) {
+  const ip = (a.lanIps && a.lanIps[0]) || 'IP-DI-QUESTO-PC';
+  return `node tools/ptzdev.js --host ${ip}:${a.port} --key ${a.token} info`;
+}
+
+function renderDevBox() {
+  const on = $('#xDev').checked;
+  const saved = !!(settings.api && settings.api.dev);
+  $('#xDevWarn').hidden = !on;
+  $('#xDevBox').hidden = !on;
+  if (!on) return;
+  $('#xDevCmd').value = api ? devCommand(api) : '';
+  const ips = api && api.lanIps ? api.lanIps : [];
+  $('#xDevNote').textContent = !saved ? t('x.devSaveFirst')
+    : !ips.length ? t('x.devNoLan')
+      : ips.length > 1 ? t('x.devMoreIps', { ips: ips.join(', ') }) : t('x.devActive');
+}
+
+function renderDevPill() {
+  $('#devPill').hidden = !(settings && settings.api && settings.api.dev);
+}
+
 async function refreshApiInfo() {
   api = await ptz.apiInfo();
+  renderDevBox();
   $('#xObsUrl').value = maskKey(api.obsUrl);
   renderApiStatus(api.status);
   const keyed = Object.keys(settings.shortcuts || {}).filter((a) => api.actions.includes(a)).length;
@@ -2576,6 +2604,9 @@ $('#xNewKey').addEventListener('click', async () => {
   toast(t('x.newKeyDone'), 'ok');
 });
 $('#xLan').addEventListener('change', () => { $('#xLanWarn').hidden = !$('#xLan').checked; });
+$('#xDev').addEventListener('change', renderDevBox);
+$('#xCopyDev').addEventListener('click', () => copyText($('#xDevCmd').value));
+$('#devPill').addEventListener('click', () => openSettings('external'));
 
 // ---------------------------------------------------------------------------
 // Primo avvio: trova la telecamera, l'anteprima video, poi «tutto pronto»
@@ -3088,6 +3119,7 @@ function renderAll() {
 (async () => {
   const s = await ptz.init();
   settings = s.settings;
+  renderDevPill();
   presets = s.presets || [];
   activeId = s.activeId || null;
   info = s.info;
@@ -3135,8 +3167,18 @@ function renderAll() {
   renderUpdate(s.update || null);
   ptz.onUpdateStatus((st) => renderUpdate(st));
   ptz.onSettingsChanged((s2) => {
+    const devBefore = !!(settings.api && settings.api.dev);
     settings = s2;
     renderSpeeds();
+    renderDevPill(); // modalità sviluppo spenta dalla rete
+    // spenta dalla rete con le Impostazioni aperte: l'interruttore lo segue (salvando non si riaccende)
+    const devNow = !!(settings.api && settings.api.dev);
+    if (devNow !== devBefore && document.body.classList.contains('settings-open') && $('#xDev').checked === devBefore) {
+      const clean = formSignature() === settingsSnapshot;
+      $('#xDev').checked = devNow;
+      if (clean) settingsSnapshot = formSignature(); // nessun'altra modifica: niente «uscire senza salvare?»
+      renderDevBox();
+    }
     // taratura finita o eliminata mentre le Impostazioni sono aperte: stato e velocità aggiornati
     if (document.body.classList.contains('settings-open')) { renderCalib(); renderMotion(); }
   });

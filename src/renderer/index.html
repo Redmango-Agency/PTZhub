@@ -34,6 +34,7 @@
       </div>
       <div class="edit-pill" id="editPill"><span data-icon="pencil"></span><span data-i18n="ed.mode"></span></div>
       <div class="account" id="accountBox"><span data-icon="user"></span><span><span data-i18n="top.account"></span> <b id="account"></b></span></div>
+      <button type="button" class="dev-pill" id="devPill" hidden data-i18n-title="top.devPillTitle"><span class="dev-dot"></span><span data-i18n="top.devPill"></span></button>
       <div class="update-pill" id="updatePill" hidden>
         <button id="btnUpdate" class="up-link" data-i18n-title="up.availableTitle2"><span data-icon="download"></span><span id="btnUpdateText"></span><span class="up-note" data-i18n="up.afterInstall"></span></button>
         <button id="btnUpdateLater" class="up-x" data-icon="x" data-i18n-title="up.later" data-i18n-label="up.later"></button>
@@ -518,6 +519,20 @@
               <div class="row">
                 <span class="row-label two"><span data-i18n="x.keyRow"></span><small data-i18n="x.keyNote"></small></span>
                 <button type="button" class="btn-tool" id="xNewKey" data-i18n="x.newKey"></button>
+              </div>
+            </div>
+          </section>
+          <section class="group">
+            <h2 data-i18n="x.devTitle"></h2>
+            <div class="list">
+              <label class="row"><span class="row-label two"><span data-i18n="x.devShort"></span><small data-i18n="x.devNote"></small></span><input type="checkbox" class="switch" id="xDev"></label>
+              <div class="row warn-row" id="xDevWarn" hidden><span data-icon="warnDot"></span><span class="rl-text" data-i18n="x.devWarn"></span></div>
+              <div class="row dev-box" id="xDevBox" hidden>
+                <span class="row-label two"><span data-i18n="x.devCmd"></span><small id="xDevNote"></small></span>
+                <div class="obs-url">
+                  <input id="xDevCmd" class="field mono grow" readonly data-i18n-label="x.devCmd">
+                  <button type="button" class="btn-primary compact" id="xCopyDev" data-i18n="x.copy"></button>
+                </div>
               </div>
             </div>
           </section>

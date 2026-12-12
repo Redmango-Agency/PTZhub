@@ -18,6 +18,7 @@ const { Hub } = require('./hub');
 const { CmdLog } = require('./cmdlog');
 const MOTION = require('../shared/motion');
 const { ControlServer } = require('./control');
+const { DevMode, lanAddresses } = require('./devmode');
 const I18N = require('../shared/i18n');
 const updates = require('./updates');
 const { scanCameraApps } = require('./cam-apps');
@@ -252,11 +253,44 @@ function applyGlobalHotkeys() {
 
 async function startControl() {
   const a = store.settings.api;
-  if (!a.enabled) {
+  // modalità sviluppo: il collegamento resta acceso e accetta richieste dalla rete
+  if (!a.enabled && !a.dev) {
     await control.stop();
     return;
   }
-  await control.start({ port: Number(a.port) || 8765, lan: !!a.lan, token: a.token });
+  await control.start({ port: Number(a.port) || 8765, lan: !!a.lan || !!a.dev, token: a.token });
+}
+
+// ---------------------------------------------------------------------------
+// Taratura (tasto in Impostazioni › Telecamera, oppure modalità sviluppo dalla rete):
+// profilo salvato e rapporto completo in taratura-ultima.json
+
+const reportFile = () => path.join(app.getPath('userData'), 'taratura-ultima.json');
+
+async function calibrateAndSave(onProgress) {
+  requireCamera();
+  cmdlog.add('i', 'taratura: inizio');
+  const r = await hub.calibrate(onProgress);
+  if (r.cancelled) {
+    cmdlog.add('i', 'taratura: interrotta');
+    return { cancelled: true };
+  }
+  const full = {
+    app: APP_TITLE, version: APP_VERSION, platform: process.platform, camera: { ...store.settings.camera, pass: undefined, user: undefined }, profile: r.profile, report: r.report,
+  };
+  try { fs.writeFileSync(reportFile(), JSON.stringify(full, null, 2)); } catch (_) { /* resta il profilo */ }
+  cmdlog.add('i', `taratura: finita ${JSON.stringify(r.profile.summary)}`);
+  send('settings:changed', store.settings);
+  return r;
+}
+
+// Modalità sviluppo spenta dalla rete (POST /api/dev/off): subito spenta, il collegamento
+// riparte dopo che la risposta è partita
+function devOff() {
+  store.saveSettings({ api: { dev: false } });
+  cmdlog.add('i', 'modalità sviluppo: spenta dalla rete');
+  send('settings:changed', store.settings);
+  setTimeout(() => { startControl().catch((e) => { apiStatus = { state: 'error', detail: e.message }; }); }, 150);
 }
 
 function apiInfo() {
@@ -267,6 +301,8 @@ function apiInfo() {
     enabled: !!a.enabled,
     port: Number(a.port) || 8765,
     lan: !!a.lan,
+    dev: !!a.dev,
+    lanIps: lanAddresses().map((x) => x.address),
     token: a.token,
     base,
     obsUrl: `${base}/obs?k=${a.token}`,
@@ -740,7 +776,11 @@ function registerIpc() {
     if (JSON.stringify(s.camera) !== before) startCamera();
     if (pvKey(s.preview) !== beforePrev) startPreview();
     applyOnTop();
-    if (JSON.stringify(s.api) !== beforeApi) await startControl();
+    if (JSON.stringify(s.api) !== beforeApi) {
+      const was = !!JSON.parse(beforeApi).dev;
+      if (!!s.api.dev !== was) cmdlog.add('i', `modalità sviluppo: ${s.api.dev ? 'accesa' : 'spenta'}`);
+      await startControl();
+    }
     if (JSON.stringify(s.updates) !== beforeUpd) scheduleUpdateChecks();
     if (partial && partial.view && partial.view.side && partial.view.side !== beforeSide) setSide(partial.view.side);
     hub.changed();
@@ -851,23 +891,10 @@ function registerIpc() {
   });
 
   // ---- taratura e registro comandi (Impostazioni › Telecamera)
-  const reportFile = () => path.join(app.getPath('userData'), 'taratura-ultima.json');
   ipcMain.handle('calib:start', async (e) => {
     if (!fromMain(e)) throw new Error(t('api.badCommand'));
-    requireCamera();
-    cmdlog.add('i', 'taratura: inizio');
-    const r = await hub.calibrate((f, text) => sendMain('calib:progress', { f, text }));
-    if (r.cancelled) {
-      cmdlog.add('i', 'taratura: interrotta');
-      return { cancelled: true };
-    }
-    const full = {
-      app: APP_TITLE, version: APP_VERSION, platform: process.platform, camera: { ...store.settings.camera, pass: undefined, user: undefined }, profile: r.profile, report: r.report,
-    };
-    try { fs.writeFileSync(reportFile(), JSON.stringify(full, null, 2)); } catch (_) { /* resta il profilo */ }
-    cmdlog.add('i', `taratura: finita ${JSON.stringify(r.profile.summary)}`);
-    send('settings:changed', store.settings);
-    return { profile: r.profile };
+    const r = await calibrateAndSave((f, text) => sendMain('calib:progress', { f, text }));
+    return r.cancelled ? { cancelled: true } : { profile: r.profile };
   });
   ipcMain.handle('calib:report', () => {
     try { return fs.readFileSync(reportFile(), 'utf8'); } catch (_) { return null; }
@@ -1093,7 +1120,28 @@ app.whenReady().then(() => {
   hub.on('manual', () => send('cam:manual')); // comandi manuali da fuori: la miniatura non va aggiornata
   // richiamo arrivato fuori tolleranza o inquadratura incompleta: avviso nella Regia e nel registro
   hub.on('warn', (m) => { cmdlog.add('!', m); sendMain('cam:log', m); });
-  control = new ControlServer(hub, { app: APP_TITLE, version: APP_VERSION });
+  const dev = new DevMode({
+    hub,
+    store,
+    cmdlog,
+    reportFile,
+    calibrate: calibrateAndSave,
+    extraInfo: () => ({
+      app: APP_TITLE,
+      version: APP_VERSION,
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      account: os.userInfo().username,
+      uvcNative: !!uvcExe(),
+      camApps,
+      preview: previewStatus,
+      api: apiStatus,
+    }),
+  });
+  control = new ControlServer(hub, {
+    app: APP_TITLE, version: APP_VERSION, dev, onDevOff: devOff,
+  });
   control.on('status', (st) => { apiStatus = st; sendMain('api:status', st); });
   registerIpc();
   createWindow();

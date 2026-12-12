@@ -1011,6 +1011,13 @@ class UvcCamera extends EventEmitter {
 
   // Salvataggio: si rilegge SEMPRE la posizione dalla camera (mai i valori ricordati da PTZ Hub).
   // Se la camera non la comunica si dà errore, invece di salvare coordinate forse vecchie.
+  // Modalità sviluppo: una lettura così com'è, senza fermare la camera né aspettarla ferma
+  // (per guardare dalla rete cosa dichiara la camera anche mentre si muove o dopo il telecomando)
+  async readRaw() {
+    this._ensureReady();
+    return { kind: 'usb', ...(await this.link.settings()) };
+  }
+
   async getPosition() {
     this._ensureReady();
     if (this.relCur.pan || this.relCur.tilt || this.relBusy) await this._relHalt();

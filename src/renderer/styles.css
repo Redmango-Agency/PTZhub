@@ -52,6 +52,16 @@ body.settings-open:not(.mac) #btnCloseSettings { display: grid; }
 .up-link:hover span:last-child { text-decoration: underline; }
 .up-x { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--blue-ink); }
 .up-x:hover { background: rgba(0, 88, 176, .12); }
+.dev-pill {
+  display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 999px; flex: none;
+  border: 1px solid var(--line); background: var(--surface); color: var(--orange-ink); font-size: 12.5px; font-weight: 600; white-space: nowrap;
+}
+.dev-pill[hidden] { display: none; }
+.dev-pill:hover { border-color: #D9D9DE; }
+.dev-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; }
+.dev-box { flex-direction: column; align-items: stretch; gap: 10px; }
+.dev-box .row-label { flex: none; width: 100%; align-items: flex-start; text-align: left; }
+.dev-box .obs-url { width: 100%; }
 .edit-pill {
   display: none; align-items: center; gap: 8px; background: var(--blue-soft); color: var(--blue-ink);
   border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; min-width: 0; overflow: hidden;

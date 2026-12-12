@@ -18,6 +18,24 @@
 
   const ENTRIES = [
     {
+      version: '1.5.9',
+      todo: [],
+      changes: [
+        {
+          it: 'Nuova «Modalità sviluppo» in Impostazioni › Comandi esterni: serve solo per l’assistenza a distanza e di solito resta spenta.',
+          en: 'New “Developer mode” in Settings › External control: it is only for remote support and normally stays off.',
+        },
+        {
+          it: 'Quando è accesa, in alto compare la scritta «Modalità sviluppo»: un clic porta al punto dove spegnerla.',
+          en: 'When it is on, “Developer mode” appears at the top: one click takes you to where you can turn it off.',
+        },
+        {
+          it: 'Per chi usa il programma non cambia nient’altro.',
+          en: 'Nothing else changes for people using the program.',
+        },
+      ],
+    },
+    {
       version: '1.5.8',
       todo: [],
       changes: [

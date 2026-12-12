@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS = {
     port: 8765,
     lan: false,
     token: '',
+    dev: false, // modalità sviluppo: letture per l'assistenza da un altro computer (src/main/devmode.js)
   },
   updates: {
     check: true, // controlla su GitHub se è uscita una nuova versione (avvisa soltanto)

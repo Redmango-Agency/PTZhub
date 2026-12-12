@@ -508,6 +508,9 @@ class OnvifCamera extends EventEmitter {
     this.focus(0);
   }
 
+  // Modalità sviluppo: una lettura così com'è, senza aspettare la testa ferma
+  readRaw() { return this._status(); }
+
   async _status() {
     const r = await this.c.ptz(`<tptz:GetStatus>${this.c.pt()}</tptz:GetStatus>`);
     const pos = section(r, 'Position');

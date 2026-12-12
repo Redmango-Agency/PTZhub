@@ -360,6 +360,57 @@ async function runMain(win, js, waitFor, result) {
   }
   result.settingsClosed = await js("!document.body.classList.contains('settings-open')");
 
+  // modalità sviluppo (1.5.9): accesa dalle Impostazioni, letta dalla rete, spenta dalla rete
+  result.devPillBefore = await js("!document.querySelector('#devPill').hidden");
+  await js("document.querySelector('#btnSettings').click()");
+  await sleep(300);
+  await js(`document.querySelector('.s-link[data-sec="external"]').click()`);
+  await sleep(300);
+  await js("document.querySelector('#xDev').click()");
+  await sleep(200);
+  result.devNoteUnsaved = await js("document.querySelector('#xDevNote').textContent");
+  await js("document.querySelector('#xDevBox').scrollIntoView({ block: 'center' })");
+  await sleep(200);
+  await shot(win, '15d-modalita-sviluppo-da-salvare');
+  await js("document.querySelector('#btnSaveSettings').click()");
+  await sleep(900);
+  result.devPillOn = await js("!document.querySelector('#devPill').hidden && document.querySelector('#devPill').textContent");
+  await shot(win, '15e-pillola-sviluppo');
+  await js("document.querySelector('#devPill').click()");
+  await sleep(500);
+  await js("document.querySelector('#xDevBox').scrollIntoView({ block: 'center' })");
+  await sleep(200);
+  result.devCmd = (await js("document.querySelector('#xDevCmd').value")).replace(/--key \S+/, '--key …');
+  result.devNoteSaved = await js("document.querySelector('#xDevNote').textContent");
+  result.overflowDev = await js(OVERFLOW);
+  await shot(win, '15f-modalita-sviluppo-accesa');
+  const devInfo = await js('window.ptz.apiInfo()');
+  const devReq = (p, method = 'GET') => new Promise((resolve) => {
+    const r = require('http').request(`${devInfo.base}/api/dev/${p}${p.includes('?') ? '&' : '?'}k=${devInfo.token}`, { method }, (res) => {
+      const c = [];
+      res.on('data', (d) => c.push(d));
+      res.on('end', () => { let j = null; try { j = JSON.parse(Buffer.concat(c).toString()); } catch (_) { /* */ } resolve({ status: res.statusCode, json: j }); });
+    });
+    r.on('error', (e) => resolve({ status: 0, error: e.message }));
+    r.end();
+  });
+  const di = await devReq('info');
+  result.devInfo = di.json ? { status: di.status, version: di.json.version, camera: di.json.camera && di.json.camera.protocol, driver: di.json.driver && di.json.driver.kind, api: di.json.api } : di;
+  const dp = await devReq('position');
+  result.devPosition = dp.json ? { status: dp.status, mode: dp.json.mode, pos: dp.json.pos } : dp;
+  const dl = await devReq('log');
+  result.devLog = dl.json ? { status: dl.status, lines: dl.json.lines.length, devOn: dl.json.lines.some((l) => /modalità sviluppo: accesa/.test(l)) } : dl;
+  result.devOff = (await devReq('off', 'POST')).status;
+  await sleep(700);
+  result.devPillAfterOff = await js("!document.querySelector('#devPill').hidden");
+  result.devAfterOff = (await devReq('info')).status;
+  await js("document.querySelector('#btnCancelSettings').click()");
+  await sleep(400);
+  if (await js("document.querySelector('#dlgConfirm').open")) {
+    await js("document.querySelector('#cfOk').click()");
+    await sleep(300);
+  }
+
   // pannello OBS: pagina servita dal programma, aperta come farebbe OBS
   const info = await js('window.ptz.apiInfo()');
   result.obsUrl = info.obsUrl.replace(/k=.*/, 'k=…');

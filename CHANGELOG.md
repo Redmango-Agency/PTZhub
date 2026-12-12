@@ -4,6 +4,12 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 
 ## [Non ancora pubblicata]
 
+## [1.5.9] — 2026-12-12
+
+### Aggiunto
+- **Modalità sviluppo** (Impostazioni › Comandi esterni, spenta di default): per l'assistenza da un altro computer della stessa rete senza toccare il PC su cui gira PTZ Hub. Accesa, il collegamento esterno accetta richieste dalla rete (sempre con la chiave) e risponde agli indirizzi `/api/dev/…`: informazioni su programma, camera e driver, **posizione dichiarata dalla camera senza fermarla** (anche mentre si muove o dopo il telecomando), registro comandi a pezzi, impostazioni e inquadrature, rapporto di taratura; taratura avviata dalla rete; solo USB, valori assoluti mandati così come sono. Password della camera, chiave e miniature non escono mai. In Regia la pillola «Modalità sviluppo» ricorda che è accesa e porta al punto dove spegnerla; si spegne anche dalla rete.
+- **`tools/ptzdev.js`**: comando per il Mac o un altro PC (`info`, `pos`, `watch`, `log --follow`, `settings`, `report`, `calibrate`, `raw`, `recall`, `nudge`, `zoom`, `stop`, `home`, `off`). Il comando pronto, con indirizzo e chiave, si copia dalle Impostazioni.
+
 ## [1.5.8] — 2026-12-03
 
 ### Aggiunto
@@ -153,7 +159,8 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Inquadrature con editor dedicato, salvate per ogni account Windows, con esportazione e importazione.
 - Ricerca automatica della telecamera e del flusso video, installer per Windows.
 
-[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.8...HEAD
+[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.9...HEAD
+[1.5.9]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.9
 [1.5.8]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.8
 [1.5.7]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.7
 [1.5.6]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.6

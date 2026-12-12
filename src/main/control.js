@@ -237,6 +237,7 @@ class ControlServer extends EventEmitter {
           break;
         }
         case 'run': await hub.run(parts.slice(1).join('/'), { remote: true }); break;
+        case 'dev': await this.handleDev(parts.slice(1), url, req, res); return;
         default:
           this.json(res, 404, { ok: false, error: I18N.t('api.badCommand') });
           return;
@@ -248,4 +249,79 @@ class ControlServer extends EventEmitter {
   }
 }
 
-module.exports = { ControlServer };
+// ---- modalità sviluppo (src/main/devmode.js): letture per capire la camera da un altro computer
+
+const DEV_HELP = {
+  'GET /api/dev/info': 'versione, sistema, camera (senza password), stato, driver, velocità, profilo',
+  'GET /api/dev/position': 'posizione così come la dichiara la camera, senza fermarla (?still=1: aspetta la testa ferma)',
+  'GET /api/dev/log': 'registro comandi (?since=n: solo le righe nuove; ?text=1: testo semplice)',
+  'GET /api/dev/settings': 'impostazioni e inquadrature (senza password né miniature)',
+  'GET /api/dev/calibration': 'ultimo rapporto di taratura e taratura in corso',
+  'POST /api/dev/calibrate': 'avvia la taratura (la camera si muove); GET: a che punto è',
+  'POST /api/dev/raw': 'solo USB: manda valori assoluti così come sono (?pan=&tilt=&zoom=&focusDistance=&focusMode=)',
+  'POST /api/dev/off': 'spegne la modalità sviluppo',
+};
+
+ControlServer.prototype.handleDev = async function handleDev(parts, url, req, res) {
+  const dev = this.info.dev;
+  if (!dev || !dev.enabled()) {
+    this.json(res, 404, { ok: false, error: I18N.t('api.devOff') });
+    return;
+  }
+  const what = parts[0] || '';
+  const post = req.method === 'POST';
+  // i comandi che muovono la camera o cambiano qualcosa vogliono POST (un browser non li manda da solo)
+  const needPost = ['raw', 'off'].includes(what) || (what === 'calibrate' && post);
+  if (['raw', 'off'].includes(what) && !post) {
+    this.json(res, 405, { ok: false, error: 'POST' });
+    return;
+  }
+  const q = (k) => url.searchParams.get(k);
+  switch (what) {
+    case '':
+      this.json(res, 200, { ok: true, dev: true, endpoints: DEV_HELP });
+      return;
+    case 'info':
+      this.json(res, 200, { ok: true, ...dev.info() });
+      return;
+    case 'position':
+      this.json(res, 200, { ok: true, ...(await dev.position({ still: q('still') === '1' })) });
+      return;
+    case 'log': {
+      const r = dev.log(Number(q('since')) || 0);
+      if (q('text') === '1') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Next': String(r.next) });
+        res.end(r.lines.join('\n') + (r.lines.length ? '\n' : ''));
+        return;
+      }
+      this.json(res, 200, { ok: true, ...r });
+      return;
+    }
+    case 'settings':
+      this.json(res, 200, { ok: true, ...dev.settings() });
+      return;
+    case 'calibration':
+      this.json(res, 200, { ok: true, running: dev.cal, report: dev.report() });
+      return;
+    case 'calibrate':
+      if (needPost) dev.startCalibration();
+      this.json(res, 200, { ok: true, calibration: dev.cal });
+      return;
+    case 'raw': {
+      const v = {};
+      for (const k of ['pan', 'tilt', 'zoom', 'focusDistance', 'focusMode']) if (q(k) != null) v[k] = q(k);
+      this.json(res, 200, { ok: true, ...(await dev.raw(v)) });
+      return;
+    }
+    case 'off':
+      this.json(res, 200, { ok: true, dev: false });
+      // spenta subito (le richieste dopo questa ricevono 404); il collegamento riparte poco dopo,
+      // a risposta già partita (solo locale, o fermo se i comandi esterni erano spenti)
+      if (typeof this.info.onDevOff === 'function') this.info.onDevOff();
+      return;
+    default:
+      this.json(res, 404, { ok: false, error: I18N.t('api.badCommand'), endpoints: DEV_HELP });
+  }
+};
+
+module.exports = { ControlServer, DEV_HELP };

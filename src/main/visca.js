@@ -555,6 +555,14 @@ class ViscaCamera extends EventEmitter {
     return p;
   }
 
+  // Modalità sviluppo: una lettura così com'è, senza aspettare la testa ferma e senza scriverla
+  // nel registro comandi (una lettura continua lo riempirebbe). pan e tilt con il segno.
+  async readRaw() {
+    const pt = await this.readPT(true);
+    const zoom = await this.readZoom(true);
+    return { kind: 'visca', pan: pt.pan, tilt: pt.tilt, zoom, digits: pt.digits };
+  }
+
   async _getPositionOnce() {
     const pt = await this.t.inquire([0x09, 0x06, 0x12]);
     // risposta: y0 50 [pan: 4 o 5 nibble] [tilt: 4 nibble] FF
