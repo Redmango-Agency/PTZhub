@@ -64,21 +64,45 @@ async function main() {
   ok('richiamo: la testa arriva davvero su pan, tilt e zoom, niente comandi persi');
 
   // --- 3. dopo il telecomando, la stessa inquadratura (valore uguale all'ultimo: la camera lo ignorerebbe)
-  // telecomando di poco: la spinta la riporta esatta
+  // telecomando di poco: richiamando l'inquadratura già attiva la spinta la riporta esatta
   await link.request('ir', ['pan=112', 'tilt=36']);
-  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300 });
+  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300, reRecall: true });
   d = await settle(link);
   assert.deepStrictEqual([d.phys.pan, d.phys.tilt], [120, 40], `telecomando di poco: torna esatta ${JSON.stringify(d.phys)}`);
   // telecomando lontano: PTZ Hub non sa quanto deve viaggiare la testa, il valore giusto dopo la spinta
   // può arrivare mentre si muove ancora → al massimo un passo di scarto, e il richiamo dopo la rimette esatta
   await link.request('ir', ['pan=-90', 'tilt=-20']);
-  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300 });
+  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300, reRecall: true });
   d = await settle(link);
   assert.ok(Math.abs(d.phys.pan - 120) <= 1 && Math.abs(d.phys.tilt - 40) <= 1, `telecomando lontano: al massimo un passo ${JSON.stringify(d.phys)}`);
-  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300 });
+  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300, reRecall: true });
   d = await settle(link);
   assert.deepStrictEqual([d.phys.pan, d.phys.tilt], [120, 40], `secondo richiamo esatto ${JSON.stringify(d.phys)}`);
   ok('dopo il telecomando la stessa inquadratura torna (esatta, o entro un passo e esatta al richiamo dopo)');
+
+  // --- 3b. inquadrature che cambiano solo lo zoom: pan e tilt non si muovono (1.5.10 faceva «su e giù»)
+  {
+    const traces = [];
+    const onTrace = (dir, m) => { if (dir === '→') traces.push(m); };
+    cam.on('trace', onTrace);
+    const accBefore = (await debug(link)).stats.accepted;
+    await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 150 });
+    await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 350 });
+    d = await settle(link, 400);
+    cam.removeListener('trace', onTrace);
+    assert.deepStrictEqual(traces.filter((m) => /pan|tilt/.test(m)), [], `nessun comando di pan/tilt: ${traces.join(' | ')}`);
+    assert.strictEqual(d.stats.accepted, accBefore, 'la testa non si è mossa');
+    assert.strictEqual(traces.filter((m) => /zoom/.test(m)).length, 2, `un comando di zoom per richiamo: ${traces.join(' | ')}`);
+    assert.strictEqual(d.cur.zoom, 350);
+    ok('inquadrature che cambiano solo lo zoom: pan e tilt fermi, un solo comando di zoom per richiamo');
+  }
+
+  // --- 3c. zoom cambiato col telecomando: la testa può essere stata spostata, il richiamo la rimette
+  await link.request('ir', ['pan=60', 'tilt=10', 'zoom=200']);
+  await cam.gotoPosition({ kind: 'usb', pan: 120, tilt: 40, zoom: 300 });
+  d = await settle(link, 1600);
+  assert.deepStrictEqual([d.phys.pan, d.phys.tilt, d.cur.zoom], [120, 40, 300], `telecomando riconosciuto dallo zoom ${JSON.stringify(d.phys)}`);
+  ok('zoom cambiato col telecomando: riconosciuto, il richiamo rimette anche pan e tilt');
 
   // --- 4. clic: ogni clic un passo vero, anche cliccando veloce
   const before = (await debug(link)).phys.pan;

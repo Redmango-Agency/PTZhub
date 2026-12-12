@@ -154,7 +154,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // telecomando: la testa si sposta, i valori USB restano quelli di prima
     for (const a of args) {
       const [k, v] = a.split('=');
-      if (k === 'focusMode') { phys.focusMode = v; if (READS === 'phys') cur.focusMode = v; } else if (CAPS[k]) { phys[k] = Number(v); if (k === 'pan' || k === 'tilt') mv[k] = null; }
+      if (k === 'focusMode') { phys.focusMode = v; if (READS === 'phys') cur.focusMode = v; } else if (CAPS[k]) {
+        phys[k] = Number(v);
+        if (k === 'pan' || k === 'tilt') mv[k] = null;
+        if (TENVEO && k === 'zoom') cur.zoom = Number(v); // sulla Tenveo la lettura dello zoom è vera
+      }
       if (k === 'pan' || k === 'tilt') exact[k] = phys[k];
     }
     return out({ id: n, ok: true, value: null });

@@ -18,6 +18,24 @@
 
   const ENTRIES = [
     {
+      version: '1.5.11',
+      todo: [],
+      changes: [
+        {
+          it: 'Camere USB: passando tra inquadrature che cambiano solo lo zoom, la camera non fa più il piccolo movimento su e giù.',
+          en: 'USB cameras: switching between presets that only change the zoom, the camera no longer makes the small up-and-down move.',
+        },
+        {
+          it: 'Lo zoom va al punto in un solo movimento, senza andare avanti e indietro: la camera mette a fuoco una volta sola.',
+          en: 'The zoom reaches its position in one movement, without going back and forth: the camera focuses only once.',
+        },
+        {
+          it: 'Dopo aver usato il telecomando, per rimettere la camera sull\'inquadratura attiva richiamala di nuovo.',
+          en: 'After using the remote, recall the active preset again to put the camera back on it.',
+        },
+      ],
+    },
+    {
       version: '1.5.10',
       todo: [
         {

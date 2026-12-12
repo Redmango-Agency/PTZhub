@@ -153,7 +153,9 @@ class Hub extends EventEmitter {
         // inquadratura incompleta: si richiama quello che c'è e si dice chiaramente cosa manca
         const miss = missingAxes(p.pos, cam);
         if (miss.length) this.emit('warn', t('recall.partial', { name: p.name || '', axes: miss.map((a) => t(`axis.${a}`)).join(', ') }));
-        res = await cam.gotoPosition(p.pos, sp, cancelled);
+        // richiamare l'inquadratura già attiva = «rimettila lì» (per esempio dopo il telecomando)
+        const reRecall = this.activeId === p.id;
+        res = await cam.gotoPosition(reRecall ? { ...p.pos, reRecall } : p.pos, sp, cancelled);
       }
       else if (p.slot != null) await cam.recallSlot(p.slot, cancelled);
       else throw new Error(t('presets.noPosition'));

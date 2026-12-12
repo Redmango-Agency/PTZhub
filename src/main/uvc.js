@@ -73,6 +73,7 @@ const TIMING = {
   echoSpeed: { pan: 0.06, tilt: 0.05 },
   echoKickWaitMs: 600, // spinta: attesa in più prima del valore giusto (la testa può essere lontana)
   echoWaitMaxMs: 30000, // richiamo: attesa massima per un asse
+  echoZoomStillMs: 500, // zoom fermo: lettura uguale per questo tempo
   // conferma: dopo l'ultimo comando di un asse lo si rimanda qualche volta, per le camere che
   // confrontano il valore nuovo con l'ultimo ESEGUITO (uno scartato in movimento verrebbe preso dopo).
   // Spenta: la Tenveo lo confronta con l'ultimo MANDATO, anche se scartato (prova 23 del 12/12/2026),
@@ -602,17 +603,17 @@ class UvcCamera extends EventEmitter {
   // 1.5.7; pan e tilt partono insieme (comandi separati), ognuno solo quando il suo asse ha finito.
   // Un valore uguale all'ultimo ricevuto passa prima dal valore accanto (dopo il telecomando la
   // testa può essere altrove e la camera ignorerebbe il comando). Ritorna { verified, misses } (solo zoom).
-  async _goEcho(target, check) {
+  async _goEcho(target, check, opts = {}) {
     const g = this.gen;
     try {
-      return await this._goEchoRun(target, check);
+      return await this._goEchoRun(target, check, opts);
     } catch (e) {
       this._echoDropGen(g);
       throw e;
     }
   }
 
-  async _goEchoRun(target, check) {
+  async _goEchoRun(target, check, { reRecall = false } = {}) {
     const t0 = Date.now();
     this._echoClear();
     check();
@@ -622,20 +623,29 @@ class UvcCamera extends EventEmitter {
       try { const st = await this.link.settings(); if (st && num(st.zoom)) zoomNow = st.zoom; } catch (_) { /* resta l'ultimo */ }
       check();
     }
+    // zoom diverso dall'ultimo valore mandato da PTZ Hub (la lettura dello zoom è vera): qualcuno ha
+    // usato il telecomando, quindi anche la testa può essere stata spostata
+    const remote = hasZoom && num(zoomNow) && num(this.last.zoom) && Math.abs(zoomNow - this.last.zoom) > this._tolOf('zoom');
     const sec = (s0) => `${((Date.now() - s0) / 1000).toFixed(1)} s`;
     const steps = [];
     const goZoom = async () => {
       if (!hasZoom) return;
       if (num(zoomNow) && Math.abs(zoomNow - target.zoom) <= this._tolOf('zoom')) return; // già lì (lettura vera)
       const s0 = Date.now();
-      await this._goAbsolute({ zoom: target.zoom }, check);
+      await this._echoZoom(target.zoom, check);
       steps.push(`zoom ${sec(s0)}`);
     };
     const goPt = async () => {
       const keys = ['pan', 'tilt'].filter((k) => k in target && this.axes[k]);
       if (!keys.length) return;
       const s0 = Date.now();
-      const kick = keys.filter((k) => target[k] === this.last[k]);
+      // Valore uguale all'ultimo mandato: la camera lo ignorerebbe. Di solito vuol dire che la testa è
+      // già lì (inquadrature che cambiano solo lo zoom: niente si muove). Il passo accanto serve solo se
+      // la testa può essere stata spostata col telecomando: si richiama l'inquadratura già attiva
+      // (reRecall) o lo zoom è cambiato senza PTZ Hub (1.5.11: prima si faceva sempre, «su e giù»)
+      const same = keys.filter((k) => target[k] === this.last[k]);
+      const kick = reRecall || remote ? same : [];
+      for (const k of same) if (!kick.includes(k)) keys.splice(keys.indexOf(k), 1);
       if (kick.length) {
         this.emit('trace', 'i', t('uvc.echoKick', { axes: kick.join(', ') }));
         for (const k of kick) this._echoWant(k, this._echoKickOf(k, target[k]));
@@ -643,6 +653,7 @@ class UvcCamera extends EventEmitter {
         await sleep(this.tm.echoKickWaitMs);
         check();
       }
+      if (!keys.length) return;
       for (const k of keys) this._echoWant(k, target[k]);
       await this._echoWait(check, keys);
       steps.push(`pan/tilt ${sec(s0)}`);
@@ -661,6 +672,59 @@ class UvcCamera extends EventEmitter {
     const detail = `${misses.length ? misses.map((m) => `${m.axis} ${m.off > 0 ? '+' : ''}${m.off}`).join(', ') : 'ok'} · ${t('uvc.echoNoVerify')}`;
     this.emit('trace', 'i', t('uvc.recallDone', { ms: ((Date.now() - t0) / 1000).toFixed(1), steps: steps.join(' → ') || '—', detail }));
     return { verified: true, misses };
+  }
+
+  // Zoom per le camere «eco» (1.5.11): la lettura è vera. Un comando, poi si aspetta che la lettura resti
+  // ferma; al massimo UNA correzione se è fuori di più della tolleranza. Niente rinvii a raffica con il
+  // valore accanto: facevano andare lo zoom avanti e indietro e la camera rimetteva a fuoco ogni volta.
+  async _echoZoom(z, check) {
+    await this._idle();
+    check();
+    const a = this.axes.zoom;
+    const tol = this._tolOf('zoom');
+    const read = async () => { try { const st = await this.link.settings(); return st && num(st.zoom) ? st.zoom : null; } catch (_) { return null; } };
+    // aspetta che lo zoom smetta di muoversi (lettura uguale per stillMs)
+    const still = async (maxMs = 12000) => {
+      const end = Date.now() + maxMs;
+      let last = await read();
+      let since = Date.now();
+      while (Date.now() < end) {
+        check();
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(100);
+        // eslint-disable-next-line no-await-in-loop
+        const v = await read();
+        if (v !== last) { last = v; since = Date.now(); } else if (Date.now() - since >= this.tm.echoZoomStillMs) return v;
+      }
+      return last;
+    };
+    const go = async (v) => {
+      this._send({ zoom: v });
+      this.pos.zoom = v;
+      await this._idle();
+      check();
+      return still();
+    };
+    let now = await read();
+    check();
+    if (num(now) && Math.abs(now - z) <= tol) return now;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // valore uguale all'ultimo mandato (telecomando sullo zoom): prima il valore accanto, dal lato dove
+      // si trova lo zoom, così il viaggio lungo è il primo e il secondo è un passo solo
+      if (this.last.zoom === z) {
+        const inc = a.step > 0 ? a.step : 1;
+        const side = num(now) && now < z ? -1 : 1;
+        let k = quantize(a, clamp(z + side * inc, a.min, a.max));
+        if (k === z) k = quantize(a, clamp(z - side * inc, a.min, a.max));
+        // eslint-disable-next-line no-await-in-loop
+        now = await go(k);
+      }
+      // eslint-disable-next-line no-await-in-loop
+      now = await go(z);
+      if (!num(now) || Math.abs(now - z) <= tol) return now;
+      if (attempt === 0) this.emit('trace', 'i', t('uvc.zoomOff', { want: z, got: now }));
+    }
+    return now;
   }
 
   _applyFailed(e) {
@@ -1476,7 +1540,7 @@ class UvcCamera extends EventEmitter {
     }
     if (!Object.keys(target).length) throw new Error(t('uvc.noPtz'));
     // la camera USB va alla sua velocità: speed01 non serve
-    const res = this.echo ? await this._goEcho(target, check) : await this._goSeq(target, check, pos.noApproach ? false : (pos.approach || null));
+    const res = this.echo ? await this._goEcho(target, check, { reRecall: !!pos.reRecall }) : await this._goSeq(target, check, pos.noApproach ? false : (pos.approach || null));
     // fuoco alla fine, come la camera era al salvataggio. Si manda sempre: col tasto FOCUS del
     // telecomando la camera può essere passata in manuale (o in automatico) senza che PTZ Hub lo sappia
     const modes = this.axes.focusModes;

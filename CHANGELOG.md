@@ -4,6 +4,12 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 
 ## [Non ancora pubblicata]
 
+## [1.5.11] — 2026-12-12
+
+### Corretto
+- **Camere USB «eco» (Tenveo): «su e giù» tra inquadrature che cambiano solo lo zoom.** La 1.5.10 mandava sempre pan e tilt passando dal valore accanto quando erano uguali all'ultimo comando (serviva solo dopo il telecomando): la testa faceva un passo e tornava. Ora pan e tilt uguali non si mandano; il passo accanto si fa solo richiamando l'inquadratura già attiva (`reRecall` dall'hub) o se lo zoom letto è diverso dall'ultimo mandato (telecomando usato).
+- **Zoom avanti e indietro e fuoco che cerca.** Lo zoom delle camere «eco» passava dal controllo ad anello chiuso con fino a 8 rinvii alternati al valore accanto: lo zoom oscillava e la camera rimetteva a fuoco ogni volta. Ora un comando, attesa della lettura ferma (vera, per lo zoom) e al massimo una correzione se lo zoom è fuori di più di un passo.
+
 ## [1.5.10] — 2026-12-12
 
 ### Corretto
@@ -173,7 +179,8 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Inquadrature con editor dedicato, salvate per ogni account Windows, con esportazione e importazione.
 - Ricerca automatica della telecamera e del flusso video, installer per Windows.
 
-[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.10...HEAD
+[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.11...HEAD
+[1.5.11]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.11
 [1.5.10]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.10
 [1.5.9]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.9
 [1.5.8]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.8
