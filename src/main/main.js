@@ -138,6 +138,9 @@ function createCamera(cfg) {
       invertPan: !!cfg.invertPan,
       invertTilt: !!cfg.invertTilt,
       smooth: cfg.usbSmooth !== false, // movimento a velocità, se la camera lo accetta (Windows)
+      // 1.5.10: la camera non dice dove si trova (pan/tilt letti = ultimo comando): comandi a tempo,
+      // un asse alla volta. Lo spegne la taratura se vede letture vere (profile.usb.echo false)
+      echo: true,
       profile: camProfile(),
       getSpeeds: camSpeeds,
       getApproach: camApproach,

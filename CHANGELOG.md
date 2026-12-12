@@ -4,6 +4,20 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 
 ## [Non ancora pubblicata]
 
+## [1.5.10] — 2026-12-12
+
+### Corretto
+- **Camere USB che non dicono dove si trova la testa** (la Tenveo, misurata il 12/12/2026 con la modalità sviluppo e `tools/ptztest.js`): via USB pan e tilt letti sono solo l'eco dell'ultimo comando (lo zoom invece è vero); un valore uguale all'ultimo viene ignorato; un comando sullo stesso asse mentre la testa si muove viene **scartato** e «avvelena» la camera (rimandato uguale dopo, viene ignorato); pan e tilt nello stesso istante: il secondo si perde (con 100 ms di distanza no); un movimento partito non si ferma né con STOP né con i comandi a velocità, che vanno sempre a scatti. PTZ Hub mandava più comandi di fila credendo la testa già arrivata, perché la lettura gli dava ragione subito: «Lento» perdeva passi, PTZ Hub credeva la camera più avanti di dove era, e inquadrature e richiami finivano in punti diversi.
+- Ora con queste camere (comportamento di default per le USB): **un asse per comando**, almeno 120 ms tra due comandi, e su ogni asse il comando dopo parte **solo quando il precedente ha finito** (tempo stimato dalla distanza: pan ~21°/s, tilt ~9°/s, più 0,45 s per partire e fermarsi); niente valori ripetuti (passo accanto e poi quello giusto); niente «arrivo dallo stesso verso» e niente comandi a velocità. «Lento» = passi minimi (circa due al secondo), «Veloce» = passi da 5, pannello OBS fino a 10; i clic rapidi si sommano. Il controllo finale del richiamo vale solo per lo zoom.
+- **STOP** con queste camere ferma frecce, zoom e i comandi non ancora partiti; un richiamo già in viaggio arriva comunque in fondo (prima STOP mandava la posizione letta, che era il punto d'arrivo, e la camera la ignorava).
+
+### Cambiato
+- **Taratura USB**: prima controlla se la lettura di pan è solo l'eco del comando. Se sì misura soltanto lo zoom (pochi secondi) e la camera resta comandata a tempo; se la camera dice davvero dove si trova, fa la taratura completa come prima e torna al comando ad anello chiuso (`profile.usb.echo`).
+
+### Aggiunto
+- `tools/ptztest.js`: prova completa guidata della camera dalla rete (con la modalità sviluppo), log in `test-log/`.
+- Modalità sviluppo: in `info` lo stato dei comandi a tempo (`driver.echoInfo`); i valori diretti tengono aggiornata la posizione che PTZ Hub conosce.
+
 ## [1.5.9] — 2026-12-12
 
 ### Aggiunto
@@ -159,7 +173,8 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Inquadrature con editor dedicato, salvate per ogni account Windows, con esportazione e importazione.
 - Ricerca automatica della telecamera e del flusso video, installer per Windows.
 
-[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.9...HEAD
+[Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.10...HEAD
+[1.5.10]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.10
 [1.5.9]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.9
 [1.5.8]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.8
 [1.5.7]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.7

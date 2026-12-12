@@ -18,6 +18,39 @@
 
   const ENTRIES = [
     {
+      version: '1.5.10',
+      todo: [
+        {
+          id: 'usb-check-presets',
+          action: 'presets',
+          it: 'Se usi una camera collegata via USB: richiama le inquadrature una per una. Se una non è dove dovrebbe, sistemala con le frecce di PTZ Hub (non col telecomando) e salva la posizione.',
+          en: 'If you use a camera connected over USB: recall your presets one by one. If one is not where it should be, fix it with the PTZ Hub arrows (not with the remote) and save the position.',
+        },
+      ],
+      changes: [
+        {
+          it: 'Camere USB come la Tenveo: PTZ Hub manda un comando alla volta e aspetta che la camera abbia finito, così nessun movimento va perso.',
+          en: 'USB cameras like the Tenveo: PTZ Hub sends one command at a time and waits for the camera to finish, so no movement is lost.',
+        },
+        {
+          it: 'Le inquadrature tornano nel punto giusto e «Lento» non perde più passi (prima la camera ne scartava una parte).',
+          en: 'Presets go back to the right spot and “Slow” no longer loses steps (before, the camera discarded some of them).',
+        },
+        {
+          it: '«Veloce» con la camera USB va a passi più lunghi invece che a scatti irregolari.',
+          en: '“Fast” with a USB camera moves in longer steps instead of irregular jerks.',
+        },
+        {
+          it: 'Con queste camere un movimento già partito arriva comunque in fondo: STOP ferma frecce, zoom e quello che non è ancora partito.',
+          en: 'With these cameras a movement that has started always runs to the end: STOP stops arrows, zoom and whatever has not started yet.',
+        },
+        {
+          it: 'Componi le inquadrature con le frecce di PTZ Hub: se muovi la camera col telecomando, PTZ Hub non sa dove si trova.',
+          en: 'Frame your presets with the PTZ Hub arrows: if you move the camera with the remote, PTZ Hub does not know where it is.',
+        },
+      ],
+    },
+    {
       version: '1.5.9',
       todo: [],
       changes: [

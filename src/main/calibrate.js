@@ -299,7 +299,107 @@ async function calibrateVisca(cam, { cancelled, progress, timing }) {
 // --------------------------------------------------------------------------------------------
 // USB
 
-async function calibrateUsb(cam, { cancelled, progress, timing }) {
+// Camere USB (1.5.10): prima si guarda se la lettura di pan è solo l'eco del comando (Tenveo):
+// in quel caso le misure basate sulle letture non hanno senso e si misura solo lo zoom (lettura vera).
+async function calibrateUsb(cam, o) {
+  const { cancelled, progress } = o;
+  const check = () => { if (cancelled() || !cam.ready) throw cancelledError(); };
+  const read = async () => cam.link.settings();
+  if (!cam.axes.pan || !cam.axes.tilt) throw new Error(t('uvc.zoomOnly'));
+  progress(0.02, t('cal.ph.echo'));
+  const wasEcho = cam.echo;
+  cam.echo = true; // la prova va fatta con i comandi a tempo (un asse, mai mentre si muove)
+  let echo;
+  let probe;
+  try {
+    await cam._echoWait(check);
+    await cam._idle();
+    const a0 = await read();
+    check();
+    if (!a0 || !num(a0.pan)) throw new Error(t('cal.noPosition'));
+    const ax = cam.axes.pan;
+    const span = ax.max - ax.min;
+    const q = (v) => require('../shared/uvc-caps').quantize(ax, clamp(v, ax.min, ax.max));
+    const dir = a0.pan + span * 0.05 <= ax.max ? 1 : -1;
+    const target = q(a0.pan + dir * span * 0.05);
+    cam.last.pan = a0.pan;
+    cam._echoWant('pan', target);
+    await cam._idle(); // il comando è arrivato alla camera
+    const t0 = Date.now();
+    const r = await read();
+    // lettura subito uguale al valore mandato (prima che la testa possa arrivare) = eco
+    echo = !!(r && r.pan === target);
+    probe = { from: a0.pan, target, read: r && r.pan, ms: Date.now() - t0, echo };
+    await cam._echoWait(check, ['pan']);
+    cam._echoWant('pan', a0.pan);
+    await cam._echoWait(check, ['pan']);
+    check();
+  } catch (e) {
+    cam.echo = wasEcho;
+    throw e;
+  }
+  if (!echo) {
+    // la camera dice dove si trova: taratura completa, senza comandi a tempo
+    cam.echo = false;
+    try {
+      const r = await calibrateUsbClassic(cam, o);
+      r.profile = MOTION.cleanProfile({ ...r.profile, usb: { ...(r.profile.usb || {}), echo: false } });
+      r.report.echoProbe = probe;
+      return r;
+    } catch (e) {
+      cam._applyEcho();
+      throw e;
+    }
+  }
+  // camera «eco»: si misura solo lo zoom (da un capo all'altro), poi si rimette com'era
+  const rep = { family: 'usb', when: new Date().toISOString(), echoProbe: probe, zoom: [], notes: ['pan/tilt: la lettura è l’eco dell’ultimo comando'] };
+  let zoomFullS;
+  const z = cam.axes.zoom;
+  if (z) {
+    progress(0.4, t('cal.ph.zoomTime'));
+    const start = await read();
+    check();
+    const timeTo = async (v) => {
+      cam._send({ zoom: v });
+      await cam._idle();
+      const t0 = Date.now();
+      let last = null;
+      let since = Date.now();
+      let end = t0;
+      while (Date.now() - t0 < 20000) {
+        check();
+        // eslint-disable-next-line no-await-in-loop
+        const x = await read();
+        if (x && x.zoom !== last) { last = x.zoom; since = Date.now(); end = since; }
+        if (Date.now() - since >= 700) break;
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(80);
+      }
+      rep.zoom.push({ to: v, final: last, ms: end - t0 });
+      return end - t0;
+    };
+    await timeTo(z.min);
+    progress(0.65, t('cal.ph.zoomTime'));
+    const ms = await timeTo(z.max);
+    zoomFullS = ms > 0 ? ms / 1000 : undefined;
+    progress(0.85, t('cal.ph.back'));
+    if (start && num(start.zoom)) await timeTo(start.zoom);
+  }
+  const step = cam.axes.pan.step > 0 ? cam.axes.pan.step : 1;
+  const profile = MOTION.cleanProfile({
+    at: rep.when,
+    family: 'usb',
+    speeds: {},
+    step: { pan: step, tilt: cam.axes.tilt.step > 0 ? cam.axes.tilt.step : 1 },
+    recall: { order: 'auto' },
+    usb: { echo: true, slowMode: 'steps', zoomFullS },
+    summary: { echo: true, step, zoomS: zoomFullS ? Math.round(zoomFullS * 10) / 10 : null, order: 'auto' },
+  });
+  progress(1, '');
+  return { profile, report: rep };
+}
+
+async function calibrateUsbClassic(cam, { cancelled, progress, timing }) {
   const tm = { ...TIMING, ...(timing || {}) };
   const check = () => { if (cancelled() || !cam.ready) throw cancelledError(); };
   const rep = { family: 'usb', when: new Date().toISOString(), step: {}, rel: [], recall: [], repeat: [], notes: [] };

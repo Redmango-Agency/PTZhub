@@ -1553,6 +1553,10 @@ function calibSummary(p) {
   const s = (p && p.summary) || null;
   if (!s) return '';
   if (p.family === 'usb') {
+    if (s.echo) {
+      // camera che non dice dove si trova (1.5.10): comandi a tempo, un asse alla volta
+      return [t('cal.sum.usbEcho'), t('cal.sum.step', { v: s.step }), s.zoomS ? t('cal.sum.zoomS', { s: s.zoomS }) : ''].filter(Boolean).join(' · ');
+    }
     return [
       s.slowMode === 'speed' ? t('cal.sum.usbSlowSpeed') : t('cal.sum.usbSlowSteps', { ms: s.cadence }),
       t('cal.sum.step', { v: s.step }),

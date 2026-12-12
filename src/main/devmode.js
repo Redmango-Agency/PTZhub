@@ -50,7 +50,7 @@ function lanAddresses() {
 
 // Campi del driver utili per capire la camera (quelli che non esistono si saltano)
 const DRIVER_FIELDS = [
-  'kind', 'mode', 'state', 'detail', 'code', 'ready', 'axes', 'caps', 'rel', 'relProbed',
+  'kind', 'mode', 'state', 'detail', 'code', 'ready', 'echo', 'axes', 'caps', 'rel', 'relProbed',
   'minInc', 'goodInc', 'focusAuto', 'absMoving', 'lastDir', 'pos', 'last',
 ];
 
@@ -61,6 +61,7 @@ function driverInfo(cam) {
     if (cam[k] !== undefined && typeof cam[k] !== 'function') out[k] = cam[k];
   }
   out.hasProfile = !!cam.profile;
+  if (typeof cam.echoInfo === 'function') out.echoInfo = cam.echoInfo();
   out.rawRead = typeof cam.readRaw === 'function';
   return sanitize(out);
 }
@@ -164,6 +165,16 @@ class DevMode {
     // la posizione che il driver ricordava non vale più: il prossimo comando rilegge quella vera
     cam.lastSendAt = 0;
     cam.syncedAt = 0;
+    // camere «eco»: l'ultimo valore ricevuto è quello appena mandato, e l'asse resta occupato per il viaggio
+    if (cam.echo && cam.ep) {
+      for (const k of ['pan', 'tilt']) {
+        if (!(k in v) || !after || typeof after[k] !== 'number') continue;
+        const travel = typeof cam._echoTravel === 'function' ? cam._echoTravel(k, cam.last[k], after[k]) : 0;
+        cam.last[k] = after[k];
+        cam.pos[k] = after[k];
+        cam.ep[k].busyUntil = Date.now() + travel;
+      }
+    }
     this.cmdlog.add('←', `modalità sviluppo, risposta: ${JSON.stringify(after)}`);
     return { sent: v, reply: after };
   }

@@ -146,6 +146,15 @@
         slowMode: p.usb.slowMode === 'speed' ? 'speed' : 'steps',
         stepMs: num(p.usb.stepMs) ? clamp(Math.round(p.usb.stepMs), 50, 2000) : undefined,
       };
+      // camere «eco» (1.5.10): pan/tilt letti = ultimo comando; tempi per i comandi a tempo
+      if (typeof p.usb.echo === 'boolean') out.usb.echo = p.usb.echo;
+      if (num(p.usb.latencyMs)) out.usb.latencyMs = clamp(Math.round(p.usb.latencyMs), 50, 3000);
+      if (p.usb.speed && typeof p.usb.speed === 'object') {
+        const sp2 = {};
+        for (const k of ['pan', 'tilt']) if (num(p.usb.speed[k]) && p.usb.speed[k] > 0.001 && p.usb.speed[k] <= 2) sp2[k] = p.usb.speed[k];
+        if (Object.keys(sp2).length) out.usb.speed = sp2;
+      }
+      if (num(p.usb.zoomFullS) && p.usb.zoomFullS > 0 && p.usb.zoomFullS < 120) out.usb.zoomFullS = Math.round(p.usb.zoomFullS * 10) / 10;
     }
     if (p.summary && typeof p.summary === 'object') out.summary = JSON.parse(JSON.stringify(p.summary));
     return out;

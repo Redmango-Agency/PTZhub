@@ -10,7 +10,15 @@
 // FAKE_UVC_QUANTUM=n: pan e tilt si muovono davvero solo a multipli di n (passo vero più grosso della griglia)
 // FAKE_UVC_REL_START_MS=n: un comando a velocità muove la testa solo se dura almeno n ms
 // FAKE_UVC_REL_FLOOR=n: velocità minima vera della camera (sotto n va comunque a n)
+// FAKE_UVC_TENVEO=1: la Tenveo misurata il 12/12/2026 (1.5.9, modalità sviluppo): letture di pan/tilt =
+//   ultimo valore ricevuto (eco), valore uguale ignorato, un comando sullo stesso asse mentre la testa
+//   si muove viene SCARTATO, pan e tilt nello stesso comando (o a meno di 50 ms) = il secondo si perde.
+//   La testa si muove davvero a FAKE_UVC_PT_SPEED unità/s (default 400) dopo FAKE_UVC_PT_LAT_MS (default 40).
+//   Come sulla Tenveo vera, la lettura dà il valore MANDATO anche se è stato scartato o perso.
+//   FAKE_UVC_DEDUPE: 'target' (default) «uguale» = uguale all'ultimo valore eseguito | 'register' = uguale
+//   all'ultimo valore mandato (anche se scartato: un comando mandato in movimento «avvelena» il registro)
 // Comando in più: «ir pan=.. tilt=.. zoom=.. focusMode=..» = telecomando IR (sposta la testa, non i valori USB)
+// «debug» → posizione vera della testa (phys) e contatori (scartati, persi, ignorati)
 const readline = require('readline');
 
 const mode = process.env.FAKE_UVC || 'ptz';
@@ -28,7 +36,24 @@ const CAPS = {
 const REL = process.env.FAKE_UVC_REL || '1';
 const REL_CAPS = { pan: { min: -24, max: 24, step: 1 }, tilt: { min: -20, max: 20, step: 1 } };
 const READS = process.env.FAKE_UVC_READS || 'set';
-const SAME = process.env.FAKE_UVC_SAME === '1';
+const TENVEO = process.env.FAKE_UVC_TENVEO === '1';
+const SAME = process.env.FAKE_UVC_SAME === '1' || TENVEO;
+const PT_SPEED = Number(process.env.FAKE_UVC_PT_SPEED) || 400;
+const PT_LAT = Number(process.env.FAKE_UVC_PT_LAT_MS) || 40;
+// movimento vero di pan e tilt (solo TENVEO): da dove a dove, quando finisce
+const mv = { pan: null, tilt: null };
+const stats = { discarded: 0, pairLost: 0, ignored: 0, accepted: 0, lastPtAt: 0, lastPtAxis: '' };
+const physNow = (k) => {
+  const m = mv[k];
+  if (!m) return phys[k];
+  const now = Date.now();
+  if (now >= m.t1) { phys[k] = m.to; mv[k] = null; return phys[k]; }
+  if (now <= m.t0) return m.from;
+  return m.from + ((m.to - m.from) * (now - m.t0)) / (m.t1 - m.t0);
+};
+const moving = (k) => !!mv[k] && Date.now() < mv[k].t1;
+const DEDUPE = process.env.FAKE_UVC_DEDUPE === 'register' ? 'register' : 'target';
+const acc = { pan: 0, tilt: 0 }; // ultimo valore eseguito (dove sta andando o è arrivata la testa)
 const QUANTUM = Number(process.env.FAKE_UVC_QUANTUM) || 0;
 const REL_START = Number(process.env.FAKE_UVC_REL_START_MS) || 0;
 const REL_FLOOR = Number(process.env.FAKE_UVC_REL_FLOOR) || 0;
@@ -74,11 +99,31 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (cmd === 'set') {
       sets += 1;
       if (mode === 'unplug' && sets > 3) return out({ id: n, ok: false, name: 'NotFoundError', message: 'camera USB scollegata' });
+      let ptInThis = 0;
       for (const a of args) {
         const [k, v] = a.split('=');
         if (k === 'focusMode') { cur.focusMode = v; phys.focusMode = v; continue; }
         if (!CAPS[k]) continue;
         const x = Math.min(CAPS[k].max, Math.max(CAPS[k].min, Math.round(Number(v))));
+        if (TENVEO && (k === 'pan' || k === 'tilt')) {
+          const now = Date.now();
+          // pan e tilt nello stesso comando, o l'altro asse a meno di 50 ms: il secondo si perde
+          if (ptInThis > 0 || (stats.lastPtAxis && stats.lastPtAxis !== k && now - stats.lastPtAt < 50)) { stats.pairLost += 1; cur[k] = x; continue; }
+          ptInThis += 1;
+          const same = DEDUPE === 'register' ? x === cur[k] : x === acc[k];
+          if (moving(k)) { stats.discarded += 1; cur[k] = x; continue; } // testa in movimento: comando scartato
+          if (same) { stats.ignored += 1; cur[k] = x; continue; } // valore uguale: ignorato
+          const from = physNow(k);
+          cur[k] = x;
+          acc[k] = x;
+          const t0 = now + PT_LAT;
+          mv[k] = { from, to: x, t0, t1: t0 + (Math.abs(x - from) / PT_SPEED) * 1000 };
+          stats.accepted += 1;
+          stats.lastPtAt = now;
+          stats.lastPtAxis = k;
+          continue;
+          // (il registro della lettura è cur: sempre l'ultimo valore mandato)
+        }
         if (SAME && x === cur[k]) continue; // valore che la camera ha già: ignorato
         cur[k] = x;
         phys[k] = physOf(k, x);
@@ -109,12 +154,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // telecomando: la testa si sposta, i valori USB restano quelli di prima
     for (const a of args) {
       const [k, v] = a.split('=');
-      if (k === 'focusMode') { phys.focusMode = v; if (READS === 'phys') cur.focusMode = v; } else if (CAPS[k]) phys[k] = Number(v);
+      if (k === 'focusMode') { phys.focusMode = v; if (READS === 'phys') cur.focusMode = v; } else if (CAPS[k]) { phys[k] = Number(v); if (k === 'pan' || k === 'tilt') mv[k] = null; }
       if (k === 'pan' || k === 'tilt') exact[k] = phys[k];
     }
     return out({ id: n, ok: true, value: null });
   }
-  if (cmd === 'debug') return out({ id: n, ok: true, value: { relLog, rel, cur, phys } });
+  if (cmd === 'debug') {
+    const p = { ...phys };
+    if (TENVEO) { p.pan = Math.round(physNow('pan') * 100) / 100; p.tilt = Math.round(physNow('tilt') * 100) / 100; }
+    return out({ id: n, ok: true, value: { relLog, rel, cur, phys: p, moving: { pan: moving('pan'), tilt: moving('tilt') }, stats } });
+  }
   if (cmd === 'close') { rel.pan = 0; rel.tilt = 0; open = null; return out({ id: n, ok: true, value: null }); }
   return out({ id: n, ok: false, name: 'TypeError', message: `comando sconosciuto: ${cmd}` });
 });
