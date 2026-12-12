@@ -557,6 +557,37 @@ async function run() {
     });
   }
 
+  // ---- 1.5.10: come la camera decide se un valore è «uguale», e quanto aspettare tra due passi ----
+
+  await step(23, 'Valore scartato e poi rimandato', async () => {
+    await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: 'prova 23' });
+    console.log('   Mando pan +60 e, dopo 0,6 s (mentre si muove), pan +20: dovrebbe essere scartato.');
+    await raw({ pan: clampAx('pan', base.pan + 60) });
+    await sleep(600);
+    await raw({ pan: clampAx('pan', base.pan + 20) });
+    await enter('Invio quando la camera è del tutto FERMA');
+    await ask('Dove si è fermata?', ['lontano, verso +60 (il +20 è stato scartato)', 'vicino, al +20', 'altro / non so']);
+    console.log('   Ora rimando lo STESSO +20 di prima, a camera ferma.');
+    await raw({ pan: clampAx('pan', base.pan + 20) });
+    await enter('Invio quando hai visto cosa fa');
+    await ask('Con il +20 rimandato:', ['si è mossa, è andata al +20', 'è rimasta ferma', 'altro / non so']);
+  });
+
+  for (const [id, axis, gap] of [[24, 'pan', 150], [25, 'pan', 300], [26, 'pan', 500], [27, 'tilt', 300], [28, 'tilt', 500]]) {
+    // eslint-disable-next-line no-await-in-loop
+    await step(id, `Due passi da 1 sul ${axis} a ${gap} ms di distanza`, async () => {
+      await goTo({ pan: base.pan, tilt: base.tilt }, { moved: true, label: `prova ${id}` });
+      await sleep(800);
+      console.log(`   Guarda la camera: due passi da 1 sul ${axis}, il secondo ${gap} ms dopo il primo.`);
+      await sleep(1200);
+      await raw({ [axis]: clampAx(axis, base[axis] + 1) });
+      await sleep(gap);
+      await raw({ [axis]: clampAx(axis, base[axis] + 2) });
+      await sleep(1500);
+      await ask('Quanti scatti hai visto?', ['uno', 'due', 'non so']);
+    });
+  }
+
   await step(99, 'Ritorno al punto di partenza', async () => {
     await goTo(base, { moved: true, label: 'fine' });
   });
