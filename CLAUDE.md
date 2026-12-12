@@ -42,6 +42,7 @@ test/                  test con camere simulate (fake-visca anche «economica»,
 docs/                  guida.md / guide.md (guida per chi non è esperto, aperta da «Serve aiuto?»), comandi-esterni.md
 scripts/               fetch-ffmpeg, release-notes, ci-annotate, make-dmg-linux
 tools/                 rileva-camera.js; ptzdev.js = modalità sviluppo vista dal Mac (info, pos, watch, log --follow, calibrate, raw…)
+                       ptztest.js = prova completa guidata (la camera si muove, chiede cosa fa davvero la testa, misura lo zoom) → test-log/
 ```
 
 ## Comandi

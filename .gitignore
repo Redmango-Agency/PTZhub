@@ -9,3 +9,4 @@ Thumbs.db
 .claude/
 *.local.md
 .ptzdev.json
+test-log/
