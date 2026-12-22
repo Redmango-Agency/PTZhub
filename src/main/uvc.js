@@ -184,7 +184,7 @@ class UvcCamera extends EventEmitter {
     this.link.on('devicechange', this._onDeviceChange);
   }
 
-  setProfile(p) { this.profile = p || null; this.minInc = {}; this.goodInc = {}; this._applyEcho(); }
+  setProfile(p) { this.profile = p || null; this.minInc = {}; this.goodInc = {}; this.seqOnly = false; this._applyEcho(); }
 
   // eco: dal profilo della taratura se c'è (usb.echo), altrimenti dall'opzione (main: sì per le USB)
   _applyEcho() {
@@ -684,14 +684,33 @@ class UvcCamera extends EventEmitter {
       steps.push(`pan/tilt ${sec(s0)}`);
     };
     const wider = hasZoom && num(zoomNow) && target.zoom < zoomNow;
-    // «Zoom e movimento insieme» acceso a mano: pan e tilt partono, lo zoom subito dopo (un comando alla
-    // volta). Non è automatico: queste camere non dicono dove sta la testa, quindi se una scartasse il
-    // comando PTZ Hub non potrebbe accorgersene
-    const together = typeof this.opts.getTogether === 'function' && this.opts.getTogether() === 'on';
-    if (together) {
-      const both = await Promise.allSettled([goPt(), (async () => { await sleep(2 * this.tm.echoGapMs + 60); check(); await goZoom(); })()]);
+    // Zoom insieme al movimento (1.6.0). Prima lo zoom aspettava la fine STIMATA del viaggio, che è
+    // prudente: secondi di camera ferma in mezzo al richiamo. Misurato sulla Tenveo: un movimento partito
+    // non lo ferma nessun comando, e lo zoom letto è vero. Quindi il rischio è solo che lo zoom venga
+    // scartato, e si vede: a testa ferma si rimanda, e da lì in poi si torna a un gruppo alla volta
+    if (hasZoom && this._echoTogether()) {
+      const zoomToo = async () => {
+        await sleep(2 * this.tm.echoGapMs + 60); // prima partono pan e tilt
+        check();
+        if (num(zoomNow) && Math.abs(zoomNow - target.zoom) <= this._tolOf('zoom')) return;
+        const s0 = Date.now();
+        await this._echoZoom(target.zoom, check, 1);
+        steps.push(`zoom ${sec(s0)}`);
+      };
+      const both = await Promise.allSettled([goPt(), zoomToo()]);
       const bad = both.find((x) => x.status === 'rejected');
       if (bad) throw bad.reason;
+      let now = null;
+      try { now = (await this.link.settings()).zoom; } catch (_) { /* il controllo finale non si fa */ }
+      check();
+      if (num(now) && Math.abs(now - target.zoom) > this._tolOf('zoom')) {
+        if (steps.some((x) => x.startsWith('pan/tilt')) && !this.seqOnly) {
+          this.seqOnly = true;
+          this.emit('trace', 'i', t('visca.seqLearned'));
+          this.emit('learn', { recall: { order: 'seq' } });
+        }
+        await this._echoZoom(target.zoom, check);
+      }
     } else if (wider) { await goZoom(); await goPt(); } else { await goPt(); await goZoom(); }
     const misses = [];
     let st = null;
@@ -707,10 +726,16 @@ class UvcCamera extends EventEmitter {
     return { verified: true, misses };
   }
 
+  _echoTogether() {
+    const w = typeof this.opts.getTogether === 'function' ? this.opts.getTogether() : 'auto';
+    if (w === 'on' || w === 'off') return w === 'on';
+    return !this.seqOnly && !(this.profile && this.profile.recall && this.profile.recall.order === 'seq');
+  }
+
   // Zoom per le camere «eco» (1.5.11): la lettura è vera. Un comando, poi si aspetta che la lettura resti
   // ferma; al massimo UNA correzione se è fuori di più della tolleranza. Niente rinvii a raffica con il
   // valore accanto: facevano andare lo zoom avanti e indietro e la camera rimetteva a fuoco ogni volta.
-  async _echoZoom(z, check) {
+  async _echoZoom(z, check, tries = 2) {
     await this._idle();
     check();
     const a = this.axes.zoom;
@@ -745,7 +770,7 @@ class UvcCamera extends EventEmitter {
     let now = await read();
     check();
     if (num(now) && Math.abs(now - z) <= tol) return now;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < tries; attempt++) {
       // valore uguale all'ultimo mandato (telecomando sullo zoom): prima il valore accanto, dal lato dove
       // si trova lo zoom, così il viaggio lungo è il primo e il secondo è un passo solo
       if (this.last.zoom === z) {

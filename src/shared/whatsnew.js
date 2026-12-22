@@ -30,8 +30,8 @@
           en: 'A single key works with PTZ Hub in front; with Ctrl or Alt it also works while you use OBS or Zoom.',
         },
         {
-          it: 'Camere di rete: l\'inquadratura arriva in un solo movimento, con lo zoom insieme alla testa. Se la camera non lo accetta, PTZ Hub se ne accorge e va un passo alla volta.',
-          en: 'Network cameras: a preset is reached in a single movement, with the zoom moving along with the head. If the camera does not accept it, PTZ Hub notices and goes one step at a time.',
+          it: 'L\'inquadratura arriva in un solo movimento, con lo zoom insieme alla testa. Se la camera non lo accetta, PTZ Hub se ne accorge e va un passo alla volta.',
+          en: 'A preset is reached in a single movement, with the zoom moving along with the head. If the camera does not accept it, PTZ Hub notices and goes one step at a time.',
         },
         {
           it: 'Camere USB: niente più piccolo movimento su e giù richiamando un\'inquadratura dopo aver usato lo zoom.',

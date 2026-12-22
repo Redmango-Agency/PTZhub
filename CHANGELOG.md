@@ -13,6 +13,7 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Camere di rete che si muovono ma non dicono dove si trovano (o ignorano le posizioni assolute): l'inquadratura si salva da sola nella memoria interna della camera, con un avviso.
 
 ### Cambiato
+- **Camere USB: niente più pausa a metà del richiamo.** Lo zoom aspettava la fine stimata del movimento della testa (nella prova con la camera finta 12,8 s per un richiamo). Ora parte subito dopo pan e tilt; se la camera lo scarta, la lettura dello zoom (che è vera) lo dice, si rimanda a testa ferma e da lì si torna a un gruppo alla volta.
 - **Richiamo in un solo movimento** (VISCA): zoom, pan e tilt partono insieme invece di due tratti. Se la camera scarta il secondo comando PTZ Hub lo vede dalla posizione, lo rimanda, e da lì in poi va un gruppo alla volta, ricordandolo nel profilo. Le camere tarate con una versione precedente come «un gruppo alla volta» restano così.
 - **Niente più passaggio oltre il punto** di default: «Arrivo sempre dallo stesso verso» era acceso per tutti e in onda si vedeva andare oltre e tornare. Ora si fa solo sugli assi dove la taratura ha misurato gioco, o accendendolo a mano.
 - Pan e tilt arrivano più o meno insieme (movimento in diagonale), VISCA e ONVIF.

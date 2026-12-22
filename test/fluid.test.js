@@ -214,8 +214,22 @@ async function visca(cheap, opts = {}) {
     cam.zoomSentAt = 0;
     await link.request('ir', ['zoom=300']);
     assert.strictEqual((await cam.getPosition()).unsure, true);
-    // zoom e movimento insieme, scelto a mano
-    cam.opts.getTogether = () => 'on';
+    // zoom insieme al movimento: parte subito, non a fine viaggio stimato
+    const order = [];
+    cam.on('trace', (d2, m) => { if (d2 === '→') order.push([Date.now(), m]); });
+    const t0 = Date.now();
+    await cam.gotoPosition({ kind: 'usb', pan: 30, tilt: -5, zoom: 180 });
+    const z = order.find(([, m]) => /zoom/.test(m));
+    assert.ok(z && z[0] - t0 < 900, `zoom partito dopo ${z && z[0] - t0} ms`);
+    assert.strictEqual(cam._echoTogether(), true);
+    // camera che scarta lo zoom mentre la testa si muove: si vede, si rimanda e si va uno alla volta
+    const apply = link.apply.bind(link);
+    let lost = 0;
+    link.apply = (v) => { if ('zoom' in v && !cam._echoFree('pan')) { lost += 1; return Promise.resolve(); } return apply(v); };
+    const r7 = await cam.gotoPosition({ kind: 'usb', pan: 0, tilt: 0, zoom: 260 });
+    assert.deepStrictEqual([r7.misses.length, lost > 0, cam._echoTogether()], [0, true, false]);
+    assert.strictEqual((await link.settings()).zoom, 260);
+    link.apply = apply;
     await cam.gotoPosition({ kind: 'usb', pan: 30, tilt: -5, zoom: 180 });
     const s = await link.settings();
     assert.deepStrictEqual([s.pan, s.tilt, s.zoom], [30, -5, 180]);
