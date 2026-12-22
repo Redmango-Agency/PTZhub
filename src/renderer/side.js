@@ -116,12 +116,24 @@ $('#sPin').addEventListener('click', () => {
 });
 $('#sFull').addEventListener('click', () => { pinned = false; ptz.setView('full'); });
 
-// con la finestra in primo piano: Esc o Spazio = STOP, 1–9 e 0 = richiamo
+// con la finestra in primo piano: Esc o Spazio = STOP, tasti assegnati, 1–9 e 0 = richiamo
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.code === 'Space') {
     e.preventDefault();
     ptz.cmd('stop');
     return;
+  }
+  // tasti assegnati che valgono con PTZ Hub in primo piano
+  const accel = window.KEYS.fromEvent(e);
+  if (accel && !window.KEYS.isGlobal(accel, settings.globalPlainKeys)) {
+    const actions = [...Object.keys(settings.shortcuts || {}).filter((a) => !a.startsWith('preset:')), ...presets.map((p) => `preset:${p.id}`)];
+    const mine = window.KEYS.find(settings.shortcuts, accel, actions);
+    if (mine) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (mine.startsWith('preset:')) recall(presets.find((p) => `preset:${p.id}` === mine)); else ptz.run(mine);
+      return;
+    }
   }
   if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
   const digit = /^Digit(\d)$/.exec(e.code) || /^Numpad(\d)$/.exec(e.code);

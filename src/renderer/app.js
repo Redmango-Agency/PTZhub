@@ -478,11 +478,35 @@ const CODE_ACTIONS = {
 };
 const KEY_ACTIONS = { '+': 'zoomIn', '-': 'zoomOut' }; // tasti +/- della tastiera principale
 
+// tasti assegnati che valgono solo con PTZ Hub in primo piano (quelli globali li prende il sistema)
+function localAction(e) {
+  const accel = window.KEYS.fromEvent(e);
+  if (!accel || window.KEYS.isGlobal(accel, settings.globalPlainKeys)) return null;
+  return window.KEYS.find(settings.shortcuts, accel, validActions());
+}
+
+function runLocalAction(action) {
+  if (action === 'stop') { stopAll(); return; }
+  // mentre si modifica un'inquadratura i richiami sposterebbero la posizione da salvare
+  if (editor && /^(preset:|home$|next$|prev$)/.test(action)) return;
+  if (action === 'home') { goHome(); return; }
+  if (action.startsWith('preset:')) { recall(presets.find((p) => `preset:${p.id}` === action)); return; }
+  if (/^(nudge|zoom):/.test(action)) markManual();
+  ptz.run(action);
+}
+
 window.addEventListener('keydown', (e) => {
   if (anyDialogOpen() || pageOpen() || isTyping()) return;
   if (e.key === 'Escape' || e.code === 'Space') {
     e.preventDefault();
     stopAll();
+    return;
+  }
+  // i tasti scelti da chi usa il programma vengono prima di quelli di serie (1–9 e 0)
+  const mine = localAction(e);
+  if (mine) {
+    e.preventDefault();
+    if (!e.repeat) runLocalAction(mine);
     return;
   }
   const action = CODE_ACTIONS[e.code] || (!e.ctrlKey && !e.altKey ? KEY_ACTIONS[e.key] : null);
@@ -527,6 +551,7 @@ window.addEventListener('keyup', (e) => {
 // (non si interrompe il richiamo di un'inquadratura già avviato)
 window.addEventListener('blur', () => {
   homeDisarm();
+  stopCapture(); // i tasti globali erano sospesi
   if (moveActive || zoomActive || focusActive || keys.size) stopAll();
 });
 
@@ -547,13 +572,14 @@ function bindSlider(id, key) {
 
 // Tasti rapidi
 $('#btnKeys').addEventListener('click', () => {
+  renderMyKeys();
   $('#dlgKeys').showModal();
   if (document.activeElement) document.activeElement.blur();
 });
 $('#keysDone').addEventListener('click', () => $('#dlgKeys').close());
 $('#keysToSettings').addEventListener('click', () => {
   $('#dlgKeys').close();
-  openSettings('external');
+  openCommands();
 });
 
 // ---------------------------------------------------------------------------
@@ -1017,11 +1043,13 @@ function renderPresets() {
     const b = document.createElement('button');
     b.className = `preset${p.id === activeId ? ' active' : ''}${p.id === recallingId ? ' busy' : ''}`;
     b.dataset.id = p.id;
-    b.title = i < 10 ? t('presets.withKey', { text: p.name, key: HOTKEYS[i] }) : p.name;
+    const own = window.KEYS.list(settings.shortcuts, `preset:${p.id}`).map(keyLabel);
+    const all = [...(digitFree(i) ? [HOTKEYS[i]] : []), ...own];
+    b.title = all.length ? t('presets.withKey', { text: p.name, key: all.join(' · ') }) : p.name;
     b.innerHTML = `<span class="tw">${thumbHtml(p, i)}`
       + `<span class="onair">${esc(t('presets.onAir'))}</span><span class="arriving">${esc(t('presets.arriving'))}</span>`
       + `${p.slot != null ? `<span class="slot-tag">${esc(t('presets.slot', { n: p.slot }))}</span>` : ''}</span>`
-      + `<span class="meta"><span class="name">${esc(p.name)}</span>`
+      + `<span class="meta"><span class="name">${esc(p.name)}</span>${own.length ? `<kbd class="p-key">${esc(own[0])}</kbd>` : ''}`
       + `<span class="edit" role="button" title="${esc(t('presets.edit'))}" aria-label="${esc(t('presets.edit'))}">${ICONS.pencil}</span></span>`;
     b.addEventListener('click', (e) => {
       if (e.target.closest('.edit')) { openEditor(p.id); return; }
@@ -1063,6 +1091,10 @@ function renderPresets() {
   });
 }
 let dragPresetId = null;
+
+const keyLabel = (accel) => window.KEYS.label(accel, { mac: info.platform === 'darwin', lang: window.I18N.getLang() });
+// il tasto di serie 1–9 e 0 vale se non è stato assegnato a qualcos'altro
+const digitFree = (i) => i < 10 && !window.KEYS.find(settings.shortcuts, HOTKEYS[i], validActions());
 
 function renderCompactList() {
   const box = $('#compactList');
@@ -1135,6 +1167,13 @@ async function captureCurrent(existingSlot = null) {
     return { pos: null, slot };
   }
   const pos = await ptz.getPosition();
+  if (pos && pos.unsupported) {
+    // la camera si muove ma non dice dove si trova: si usa una sua memoria interna, che è esatta
+    const slot = existingSlot != null ? existingSlot : nextFreeSlot();
+    await ptz.saveSlot(slot);
+    toast(t('presets.slotFallback', { n: slot }), 'warn', 8000);
+    return { pos: null, slot };
+  }
   return { pos, slot: null };
 }
 
@@ -1152,6 +1191,16 @@ function explainCaptureError(e) {
 // lette dalla camera, più una miniatura.
 
 let editor = null; // { mode: 'new' | 'edit', id }
+
+// tasti dell'inquadratura che si sta modificando. Di una nuova si salvano insieme all'inquadratura
+const editorAction = () => `preset:${editor.id || editor.newId}`;
+const keysOf = (action) => (editor && !editor.id && action === editorAction() ? editor.keys : window.KEYS.list(settings.shortcuts, action));
+
+function renderEditorKeys() {
+  const box = $('#edKeys');
+  box.innerHTML = '';
+  if (editor) box.appendChild(keyCell(editorAction()));
+}
 
 function editorPreset() {
   return editor && editor.id ? presets.find((x) => x.id === editor.id) : null;
@@ -1174,7 +1223,8 @@ function renderEditor() {
   $('#edLeft').disabled = idx <= 0;
   $('#edRight').disabled = idx < 0 || idx >= presets.length - 1;
   const keyIdx = p ? idx : presets.length;
-  $('#edKey').textContent = keyIdx >= 0 && keyIdx < 10 ? t('presets.key', { key: HOTKEYS[keyIdx] }) : '';
+  $('#edKey').textContent = keyIdx >= 0 && digitFree(keyIdx) ? t('presets.key', { key: HOTKEYS[keyIdx] }) : '';
+  renderEditorKeys();
   $('#edHint').textContent = p ? t(moved ? 'ed.hintMoved' : 'ed.hintEdit') : t('ed.hintNew');
   $('#editNote').textContent = settings.presetMode === 'slot' ? t('ed.noteSlot') : t('ed.noteApp');
 }
@@ -1185,7 +1235,7 @@ async function openEditor(id = null) {
   if (id && !p) return;
   stopManualOnly();
   if (view.mode !== 'full') applyView(await ptz.setView('full'));
-  editor = { mode: p ? 'edit' : 'new', id: p ? p.id : null, moved: false };
+  editor = { mode: p ? 'edit' : 'new', id: p ? p.id : null, moved: false, newId: p ? null : uid(), keys: [] };
   document.body.classList.add('editing');
   editorGrid = true;
   centerMode = true; // nell'editor un clic sull'anteprima centra quel punto
@@ -1212,6 +1262,7 @@ async function editorGoto() {
 
 async function closeEditor() {
   if (!editor) return;
+  stopCapture();
   editor = null;
   ptz.setEditing(false);
   document.body.classList.remove('editing');
@@ -1249,16 +1300,21 @@ async function saveEditor(withPosition = false) {
     if (thumb) p.thumb = thumb;
   } else {
     p = {
-      id: uid(), name, protocol: settings.camera.protocol, pos: captured.pos, slot: captured.slot, thumb, createdAt: now, updatedAt: now,
+      id: editor.newId, name, protocol: settings.camera.protocol, pos: captured.pos, slot: captured.slot, thumb, createdAt: now, updatedAt: now,
     };
     presets.push(p);
   }
   activeId = p.id;
+  const newKeys = existing ? [] : editor.keys;
   await persist();
+  if (newKeys.length) {
+    editor.id = p.id; // da qui i tasti si leggono dalle impostazioni
+    await saveShortcut(`preset:${p.id}`, newKeys, { quiet: true });
+  }
   ptz.setActive(p.id); // la camera è su questa inquadratura: lo sanno anche OBS e successiva/precedente
   const idx = presets.indexOf(p);
   const msg = t(existing ? 'presets.updated' : 'presets.saved', { name: p.name });
-  toast(idx < 10 ? t('presets.withKey', { text: msg, key: HOTKEYS[idx] }) : msg, 'ok');
+  toast(digitFree(idx) ? t('presets.withKey', { text: msg, key: HOTKEYS[idx] }) : msg, 'ok');
   await closeEditor();
 }
 
@@ -1459,7 +1515,9 @@ function fillSettingsForm() {
   $('#sInvertTilt').checked = !!c.invertTilt;
   $('#sUsbSmooth').checked = c.usbSmooth !== false;
   motionDraft = { ...window.MOTION.manualFor(settings) };
-  $('#sApproach').checked = settings.recallApproach !== 'off';
+  $('#sApproach').checked = settings.recallApproach === 'on';
+  $('#sTogether').value = settings.recallTogether || 'auto';
+  $('#sPlainKeys').checked = !!settings.globalPlainKeys;
   renderMotion();
   renderCalib();
   segSet($('#sSource'), p.source);
@@ -1874,6 +1932,7 @@ function formPartial() {
     presetMode: $('#sModeSlot').checked && $('#sProtocol').value !== 'usb' ? 'slot' : 'app',
     slotBase: clamp(Number($('#sSlotBase').value) || 0, 0, 240),
     globalHotkeys: $('#sGlobal').checked,
+    globalPlainKeys: $('#sPlainKeys').checked,
     language: $('#sLanguage').value,
     api: {
       enabled: $('#xEnable').checked,
@@ -1886,7 +1945,8 @@ function formPartial() {
     view: { side: segGet($('#sSide')) },
     // Lento/Veloce a mano per la camera salvata (null = automatica) e arrivo dallo stesso verso
     motion: { [window.MOTION.camKey(settings.camera)]: Object.fromEntries(window.MOTION.KEYS.map((k) => [k, motionDraft[k] == null ? null : motionDraft[k]])) },
-    recallApproach: $('#sApproach').checked ? 'on' : 'off',
+    recallApproach: $('#sApproach').checked ? 'on' : (settings.recallApproach === 'off' ? 'off' : 'auto'),
+    recallTogether: $('#sTogether').value,
   };
 }
 
@@ -2412,7 +2472,7 @@ async function refreshApiInfo() {
   renderDevBox();
   $('#xObsUrl').value = maskKey(api.obsUrl);
   renderApiStatus(api.status);
-  const keyed = Object.keys(settings.shortcuts || {}).filter((a) => api.actions.includes(a)).length;
+  const keyed = api.actions.filter((a) => window.KEYS.list(settings.shortcuts, a).length).length;
   $('#xCommandsInfo').textContent = t('x.commandsInfo', { n: api.actions.length, k: keyed });
   return api;
 }
@@ -2449,63 +2509,43 @@ function actionLabel(action) {
   return t(`a.${action}`);
 }
 
-// Combinazione per i tasti globali (formato Electron) a partire dal tasto premuto
-const SPECIAL_KEYS = {
-  Space: 'Space', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
-  PageUp: 'PageUp', PageDown: 'PageDown', Home: 'Home', End: 'End', Insert: 'Insert', Delete: 'Delete',
-  NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
-};
-function accelFromEvent(e) {
-  const c = e.code;
-  let key = null;
-  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
-  else if (/^Digit\d$/.test(c)) key = c.slice(5);
-  else if (/^F(\d{1,2})$/.test(c) && Number(c.slice(1)) <= 24) key = c;
-  else if (/^Numpad\d$/.test(c)) key = `num${c.slice(6)}`;
-  else if (SPECIAL_KEYS[c]) key = SPECIAL_KEYS[c];
-  if (!key) return { pending: true }; // solo modificatori: si aspetta il tasto
-  const extraF = /^F(1[3-9]|2[0-4])$/.test(key);
-  if (!extraF && !e.ctrlKey && !e.altKey && !e.metaKey) return { error: t('c.needModifier') };
-  const mods = [];
-  if (e.ctrlKey) mods.push('Control');
-  if (e.altKey) mods.push('Alt');
-  if (e.shiftKey) mods.push('Shift');
-  if (e.metaKey) mods.push('Super');
-  return { accel: [...mods, key].join('+') };
-}
+// Tasti assegnati (regole in shared/keys.js)
+let capture = null; // { action, handler, timer }
 
-let capture = null; // { action, handler }
+function renderKeyViews() {
+  renderCommands();
+  if (editor) renderEditorKeys(); else renderPresets();
+}
 
 function stopCapture() {
   if (!capture) return;
   window.removeEventListener('keydown', capture.handler, true);
+  clearTimeout(capture.timer);
   capture = null;
-  renderCommands();
+  ptz.suspendHotkeys(false);
+  renderKeyViews();
 }
-
-// combinazioni che Windows e quasi tutti i programmi usano già: un tasto globale le "ruberebbe"
-const RESERVED = new Set([
-  ...'ACVXZYSFPWNTOR'.split('').map((k) => `Control+${k}`),
-  'Alt+F4', 'Alt+Tab', 'Alt+Space', 'Control+Alt+Delete', 'Control+Shift+Escape', 'Control+Escape',
-  'Control+Shift+Z', 'Control+Shift+S', 'Control+Shift+N', 'Control+Shift+T',
-]);
 
 function validActions() {
   return [...FIXED_ACTIONS_UI, ...presets.map((p) => `preset:${p.id}`)];
 }
 
-async function saveShortcut(action, accel) {
-  const valid = new Set(validActions());
-  const sc = Object.fromEntries(Object.entries(settings.shortcuts || {}).filter(([a]) => valid.has(a)));
-  if (accel) sc[action] = accel; else delete sc[action];
-  const r = await ptz.saveSettings({ shortcuts: sc });
-  settings = r.settings;
-  if (accel && r.hotkeys && r.hotkeys.failed.includes(accel)) {
-    toast(t('s.hotkeysBusy', { keys: accel }), 'warn', 6000);
-  } else if (accel) {
-    toast(t('c.saved', { key: accel }), 'ok', 2500);
+async function saveShortcut(action, accels, { quiet = false } = {}) {
+  const added = accels.filter((k) => !keysOf(action).includes(k));
+  if (editor && !editor.id && action === editorAction()) {
+    editor.keys = accels; // inquadratura nuova: si salvano con lei
+    renderEditorKeys();
+    return;
   }
-  renderCommands();
+  const r = await ptz.saveSettings({ shortcuts: window.KEYS.withKeys(settings.shortcuts, action, accels, validActions()) });
+  settings = r.settings;
+  const busy = accels.filter((k) => r.hotkeys && r.hotkeys.failed.includes(k));
+  if (busy.length) toast(t('s.hotkeysBusy', { keys: busy.map(keyLabel).join(', ') }), 'warn', 6000);
+  else if (added.length && !quiet) {
+    const g = window.KEYS.isGlobal(added[0], settings.globalPlainKeys);
+    toast(t(g ? 'c.savedGlobal' : 'c.savedLocal', { key: keyLabel(added[0]) }), 'ok', 4000);
+  }
+  renderKeyViews();
   if (api) refreshApiInfo();
 }
 
@@ -2515,44 +2555,77 @@ function startCapture(action) {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') { stopCapture(); return; }
-    const r = accelFromEvent(e);
-    if (r.pending) return;
-    if (r.error) { toast(r.error, 'warn', 5000); return; }
-    if (RESERVED.has(r.accel)) { toast(t('c.reserved', { key: r.accel }), 'warn', 5000); return; }
-    const valid = new Set(validActions());
-    const other = Object.entries(settings.shortcuts || {}).find(([a, k]) => k === r.accel && a !== action && valid.has(a));
-    const fixed = settings.globalHotkeys && (/^Control\+Alt\+\d$/.test(r.accel) || r.accel === 'Control+Alt+S');
-    if (other || fixed) {
-      toast(t('c.taken', { name: other ? actionLabel(other[0]) : t('x.ready') }), 'warn', 5000);
+    const accel = window.KEYS.fromEvent(e);
+    if (!accel) return; // solo modificatori: si aspetta il tasto
+    const why = window.KEYS.refuse(accel);
+    if (why) { toast(t(why === 'fixed' ? 'c.fixed' : 'c.reserved', { key: keyLabel(accel) }), 'warn', 5000); return; }
+    const other = window.KEYS.find(settings.shortcuts, accel, validActions());
+    const ready = settings.globalHotkeys && (/^Control\+Alt\+\d$/.test(accel) || accel === 'Control+Alt+S');
+    if ((other && other !== action) || ready) {
+      toast(t('c.taken', { name: ready ? t('x.ready') : actionLabel(other) }), 'warn', 5000);
       return;
     }
-    const act = capture.action;
+    const cur = keysOf(action);
     stopCapture();
-    saveShortcut(act, r.accel);
+    if (!cur.includes(accel)) saveShortcut(action, [...cur, accel]);
   };
-  capture = { action, handler };
+  // durante la cattura i tasti globali sono sospesi: altrimenti premerne uno già in uso muoverebbe la
+  // camera. Al massimo per 15 secondi, così STOP da fuori non resta spento
+  capture = { action, handler, timer: setTimeout(stopCapture, 15000) };
+  ptz.suspendHotkeys(true);
   window.addEventListener('keydown', handler, true);
-  renderCommands();
+  renderKeyViews();
+}
+
+// tasti di una funzione, ognuno con la sua ×, e il tasto per aggiungerne un altro
+function keyCell(action) {
+  const cell = document.createElement('div');
+  cell.className = 'key-cell';
+  const list = keysOf(action);
+  const capturing = !!capture && capture.action === action;
+  for (const accel of list) {
+    const chip = document.createElement('span');
+    chip.className = 'key-chip set';
+    const text = keyLabel(accel);
+    const glob = window.KEYS.isGlobal(accel, settings.globalPlainKeys);
+    chip.title = t(glob ? 'c.scopeGlobal' : 'c.scopeLocal');
+    chip.innerHTML = `<span class="kc-text">${esc(text)}</span><button type="button" class="kc-clear b-clear" title="${esc(t('c.clear'))}" aria-label="${esc(t('c.clearOf', { key: text }))}">${ICONS.x}</button>`;
+    chip.querySelector('.b-clear').addEventListener('click', () => saveShortcut(action, list.filter((k) => k !== accel)));
+    cell.appendChild(chip);
+  }
+  if (capturing) {
+    const chip = document.createElement('span');
+    chip.className = 'key-chip capturing';
+    chip.textContent = t('c.press');
+    cell.appendChild(chip);
+  }
+  if (capturing || list.length < window.KEYS.MAX) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'b-assign';
+    b.textContent = capturing ? t('common.cancel') : t(list.length ? 'c.add' : 'c.assign');
+    b.addEventListener('click', () => { b.blur(); if (capturing) stopCapture(); else startCapture(action); });
+    cell.appendChild(b);
+  }
+  return cell;
+}
+
+// finestra «Tasti rapidi»: le inquadrature che hanno un tasto scelto
+function renderMyKeys() {
+  const rows = presets.map((p) => ({ p, keys: keysOf(`preset:${p.id}`) })).filter((x) => x.keys.length);
+  $('#myKeys').innerHTML = rows.map(({ p, keys: ks }) => `<div class="key-row"><span class="kbd-group">${ks.map((k) => `<kbd>${esc(keyLabel(k))}</kbd>`).join('')}</span><span>${esc(p.name)}</span></div>`).join('');
 }
 
 function commandRow(action) {
   const row = document.createElement('div');
-  const capturing = !!capture && capture.action === action;
-  row.className = `cmd-row${capturing ? ' capturing' : ''}`;
+  row.className = `cmd-row${capture && capture.action === action ? ' capturing' : ''}`;
   row.dataset.action = action;
   const idx = action.startsWith('preset:') ? presets.findIndex((p) => `preset:${p.id}` === action) : -1;
-  const accel = (settings.shortcuts || {})[action];
   const name = idx >= 0 ? presets[idx].name : actionLabel(action);
   const thumb = idx >= 0 ? thumbHtml(presets[idx], idx, { big: false }) : '';
-  const chipText = capturing ? t('c.press') : (accel || '—');
   row.innerHTML = `<div class="label" title="${esc(actionLabel(action))}">${thumb}<span class="lname">${esc(name)}</span></div>`
-    + `<div class="key-cell"><div class="key-chip${accel && !capturing ? ' set' : ''}${capturing ? ' capturing' : ''}">${esc(chipText)}</div>`
-    + `${accel && !capturing ? `<button type="button" class="kc-clear b-clear" title="${esc(t('c.clear'))}" aria-label="${esc(t('c.clear'))}">${ICONS.x}</button>` : ''}</div>`
-    + `<button type="button" class="b-assign">${esc(capturing ? t('common.cancel') : accel ? t('c.change') : t('c.assign'))}</button>`
     + `<button type="button" class="b-url" title="${esc(t('c.copyUrl'))}" aria-label="${esc(t('c.copyUrlOf', { name }))}">${ICONS.link}</button>`;
-  row.querySelector('.b-assign').addEventListener('click', () => (capturing ? stopCapture() : startCapture(action)));
-  const clr = row.querySelector('.b-clear');
-  if (clr) clr.addEventListener('click', () => saveShortcut(action, null));
+  row.insertBefore(keyCell(action), row.querySelector('.b-url'));
   row.querySelector('.b-url').addEventListener('click', () => copyText(actionUrl(action), t('c.copiedUrl', { path: actionPath(action) })));
   return row;
 }
@@ -2562,8 +2635,7 @@ function renderCommands() {
   if (!box || !api) return;
   $('#cmdApiOff').hidden = !!settings.api.enabled;
   const keyedOnly = segGet($('#cmdFilter')) === 'keyed';
-  const sc = settings.shortcuts || {};
-  const keep = (a) => !keyedOnly || !!sc[a] || (capture && capture.action === a);
+  const keep = (a) => !keyedOnly || keysOf(a).length > 0 || (capture && capture.action === a);
   const fixed = api.actions.filter((a) => !a.startsWith('preset:')).filter(keep);
   const pres = presets.map((p) => `preset:${p.id}`).filter(keep);
   box.innerHTML = '';
@@ -2575,21 +2647,22 @@ function renderCommands() {
     box.appendChild(h);
     list.forEach((a) => box.appendChild(commandRow(a)));
   };
-  section(t('c.secControl'), fixed);
   section(t('c.secPresets'), pres);
+  section(t('c.secControl'), fixed);
   if (!box.children.length) box.innerHTML = `<div class="cmd-empty">${esc(t('c.noneKeyed'))}</div>`;
 }
 
 segBind($('#cmdFilter'), () => renderCommands());
 $('#xCopyObs').addEventListener('click', () => copyText(api ? api.obsUrl : ''));
-$('#xCommands').addEventListener('click', async () => {
+$('#xCommands').addEventListener('click', () => openCommands());
+async function openCommands() {
   await refreshApiInfo();
   segSet($('#cmdFilter'), 'all');
   $('#cmdCopied').textContent = '';
   renderCommands();
   $('#dlgCommands').showModal();
   if (document.activeElement) document.activeElement.blur(); // niente anello di selezione all'apertura
-});
+}
 $('#cmdDone').addEventListener('click', () => $('#dlgCommands').close());
 $('#dlgCommands').addEventListener('close', () => stopCapture());
 $('#dlgCommands').addEventListener('cancel', (e) => {
@@ -3171,6 +3244,7 @@ function renderAll() {
   renderUpdate(s.update || null);
   ptz.onUpdateStatus((st) => renderUpdate(st));
   ptz.onSettingsChanged((s2) => {
+    setTimeout(() => { if (!editor) renderPresets(); }, 0); // tasti cambiati: etichette sulle miniature
     const devBefore = !!(settings.api && settings.api.dev);
     settings = s2;
     renderSpeeds();

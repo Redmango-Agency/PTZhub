@@ -162,6 +162,7 @@
       <div class="editor-head">
         <h2 id="edTitle"></h2>
         <span class="key-badge" id="edKey"></span>
+        <div class="ed-keys" id="edKeys" role="group" data-i18n-label="ed.keys"></div>
         <div class="spacer"></div>
         <span class="hint" id="edHint"></span>
       </div>
@@ -318,6 +319,14 @@
                 <span class="row-label two"><span data-i18n="mo.zoomFast"></span><small class="mo-from"></small></span>
                 <input type="range" class="mo-range" data-i18n-label="mo.zoomFast">
                 <span class="mo-val mono-num"></span>
+              </div>
+              <div class="row no-onvif">
+                <span class="row-label two"><span data-i18n="mo.together"></span><small data-i18n="mo.togetherNote"></small></span>
+                <select id="sTogether" class="field w220">
+                  <option value="auto" data-i18n="mo.togetherAuto"></option>
+                  <option value="on" data-i18n="mo.togetherOn"></option>
+                  <option value="off" data-i18n="mo.togetherOff"></option>
+                </select>
               </div>
               <label class="row no-onvif"><span class="row-label two"><span data-i18n="mo.approach"></span><small data-i18n="mo.approachNote"></small></span><input type="checkbox" class="switch" id="sApproach"></label>
             </div>
@@ -505,6 +514,7 @@
                 <span class="chev" data-icon="chevron"></span>
               </button>
               <label class="row"><span class="row-label two"><span data-i18n="x.ready"></span><small data-i18n="x.readyNote"></small></span><input type="checkbox" class="switch" id="sGlobal"></label>
+              <label class="row"><span class="row-label two"><span data-i18n="x.plain"></span><small data-i18n="x.plainNote"></small></span><input type="checkbox" class="switch" id="sPlainKeys"></label>
             </div>
           </section>
           <section class="group">
@@ -795,6 +805,7 @@
       <div class="key-row"><span class="kbd-group"><kbd data-i18n="keys.pgup"></kbd><kbd data-i18n="keys.pgdn"></kbd><kbd>+</kbd><kbd>−</kbd></span><span data-i18n="keys.zoom"></span></div>
       <div class="key-row"><span class="kbd-group"><kbd>1</kbd><span class="muted">…</span><kbd>9</kbd><kbd>0</kbd></span><span data-i18n="keys.recall"></span></div>
       <div class="key-row"><span class="kbd-group"><kbd>Esc</kbd><kbd data-i18n="keys.space"></kbd></span><span data-i18n="keys.stop"></span></div>
+      <div id="myKeys"></div>
     </div>
     <p class="note keys-global" data-i18n="keys.global"></p>
     <div class="sheet-foot">
@@ -861,6 +872,7 @@
   <script src="../shared/uvc-caps.js"></script>
   <script src="../shared/center.js"></script>
   <script src="../shared/motion.js"></script>
+  <script src="../shared/keys.js"></script>
   <script src="../shared/whatsnew.js"></script>
   <script src="common.js"></script>
   <script src="app.js"></script>

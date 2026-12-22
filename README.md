@@ -31,7 +31,7 @@ PTZ Hub gives you live preview, arrows (slow or fast), zoom and focus, and **pre
 
 - **Presets with a dedicated editor**: "+ New preset" opens the editor with preview and controls; position the camera and save. The exact coordinates (pan, tilt, zoom, focus) read from the camera are stored, plus a thumbnail. On recall the head goes back exactly there.
 - **Separate presets for every Windows / macOS account**, with export and import.
-- **Fast recall**: click the thumbnail, keys `1`–`9` and `0`, or global shortcuts that also work with OBS, vMix or PowerPoint in front.
+- **Fast recall**: click the thumbnail, keys `1`–`9` and `0`, or **your own keys for each preset**: single keys with PTZ Hub in front, combinations that also work with OBS, vMix or PowerPoint in front.
 - **Live preview** over RTSP (ffmpeg included) or USB, rule-of-thirds grid, 180° rotation for ceiling mounts.
 - **Manual control**: on-screen and keyboard arrows in a circle with Home in the middle (a click moves just a little to centre the shot, hold to move; **Slow** = fine movement, **Fast**, Shift = always slow), zoom, auto/manual focus, Home, **STOP** (`Esc` or `Space`).
 - **Made for live shows**: always-on-top window, safety stop on release, on focus loss and on quit; a recall in progress is interrupted by STOP.

@@ -72,6 +72,7 @@ class ViscaTransport extends EventEmitter {
     this.pendingAck = null; // comando in attesa di ACK
     this.ackChain = Promise.resolve();
     this.reconnectTimer = null;
+    this.late = null; // domanda scaduta da poco: la sua risposta può ancora arrivare
   }
 
   get header() { return 0x80 | this.address; }
@@ -221,19 +222,24 @@ class ViscaTransport extends EventEmitter {
 
   // quiet: domanda di servizio (controllo del collegamento, letture durante un richiamo) che non va
   // nel registro comandi, per non riempirlo
-  inquire(body, timeoutMs = 900, quiet = false) {
-    const run = () => new Promise((resolve, reject) => {
+  // accept(m): riconosce la forma della risposta. Le risposte VISCA non dicono a quale domanda si
+  // riferiscono: senza controllo una risposta in ritardo viene presa per quella della domanda dopo e
+  // da lì in poi slittano tutte di una (salvataggi e controlli del richiamo che falliscono a caso).
+  inquire(body, timeoutMs = 900, quiet = false, accept = null) {
+    const ask = () => new Promise((resolve, reject) => {
       if (this.mode === 'tcp' && !this.connected) {
         reject(new Error(t('net.notConnected')));
         return;
       }
       const timer = setTimeout(() => {
         if (this.pending && this.pending.timer === timer) this.pending = null;
+        this._expectLate();
         reject(new Error(t('net.noReply')));
       }, timeoutMs);
       this.pending = {
         timer,
         quiet,
+        accept,
         resolve: (m) => { clearTimeout(timer); resolve(m); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       };
@@ -241,10 +247,22 @@ class ViscaTransport extends EventEmitter {
       this.emit('tx', payload, quiet);
       this._rawSend(this._wrap(payload, 0x0110));
     });
+    // dopo una domanda scaduta si aspetta un attimo la risposta in ritardo, che così va persa
+    const run = async () => { if (this.late) await this.late.promise; return ask(); };
     // le inquiry vengono serializzate per abbinare con certezza le risposte
     const p = this.inquiryChain.then(run, run);
     this.inquiryChain = p.catch(() => {});
     return p;
+  }
+
+  _expectLate(ms = 250) {
+    if (this.late) return;
+    const late = {};
+    late.promise = new Promise((r) => {
+      late.done = () => { clearTimeout(late.timer); if (this.late === late) this.late = null; r(); };
+    });
+    late.timer = setTimeout(late.done, ms);
+    this.late = late;
   }
 
   _onData(msg) {
@@ -269,8 +287,10 @@ class ViscaTransport extends EventEmitter {
     if (kind === 0x40) return; // ACK
     if (kind === 0x50) {
       // Completion. Le risposte alle inquiry hanno dati (len > 3).
+      if (m.length > 3 && !this.pending && this.late) { this.late.done(); return; }
       if (m.length > 3 && this.pending) {
         const p = this.pending;
+        if (p.accept && !p.accept(m)) return; // risposta a un'altra domanda: si continua ad aspettare
         this.pending = null;
         p.resolve(m);
       }
@@ -322,6 +342,11 @@ const DEF = {
   stillMs: 3000, // salvataggio: tempo massimo per vedere la testa ferma
 };
 
+// forma delle risposte: 90 50 … FF
+const isPT = (m) => m.length >= 10;
+const isWord = (m) => m.length === 7; // zoom, fuoco (4 nibble)
+const isFlag = (m) => m.length === 4; // accensione, modo del fuoco
+
 const sgn = (raw, digits) => { const full = 16 ** digits; return raw >= full / 2 ? raw - full : raw; };
 const rawOf = (v, digits) => { const full = 16 ** digits; return ((Math.round(v) % full) + full) % full; };
 
@@ -365,7 +390,12 @@ class ViscaCamera extends EventEmitter {
     this.t.on('rx', (m, quiet) => { if (!quiet) this.emit('trace', '←', hex(m)); });
   }
 
-  setProfile(p) { this.profile = p || null; this.minInc = {}; this.goodInc = {}; }
+  setProfile(p) { this.profile = p || null; this.minInc = {}; this.goodInc = {}; this.seqOnly = false; }
+
+  // la camera risponde? (per distinguere «non dice la posizione» da «non è raggiungibile»)
+  async alive() {
+    try { await this.t.inquire([0x09, 0x04, 0x00], 1200, true, isFlag); return true; } catch (_) { return false; }
+  }
 
   _setState(state, detail = '') {
     if (state === this.state && detail === this.detail) return;
@@ -383,11 +413,13 @@ class ViscaCamera extends EventEmitter {
 
   async _health() {
     try {
-      await this.t.inquire([0x09, 0x04, 0x00], 1200, true); // power inquiry
+      await this.t.inquire([0x09, 0x04, 0x00], 1200, true, isFlag); // power inquiry
       this.failCount = 0;
       this._setState('connected', '');
     } catch (e) {
       this.failCount++;
+      // Sony: camera riavviata o numerazione dei pacchetti persa, i comandi verrebbero tutti rifiutati
+      if (this.opts.mode === 'sony' && this.failCount % 2 === 0 && this.t.socket) this.t._sonyReset();
       if (this.failCount >= 2 || this.state !== 'connected') {
         this._setState('error', e.message);
       }
@@ -410,14 +442,15 @@ class ViscaCamera extends EventEmitter {
   }
 
   // comando controllato; se la camera è occupata (buffer pieno) si ritenta per ~3 s
-  async _cmd(body, { retries = 25, delay = 120, cancelled = null } = {}) {
+  // (max41: «non eseguibile» può voler dire «funzione che non ho», come il fuoco su molte camere)
+  async _cmd(body, { retries = 25, delay = 120, cancelled = null, max41 = retries } = {}) {
     for (let i = 0; ; i++) {
       if (cancelled && cancelled()) throw cancelledError();
       try {
         await this.t.sendChecked(body);
         return true;
       } catch (e) {
-        if ((e.code === 0x03 || e.code === 0x41) && i < retries) {
+        if ((e.code === 0x03 && i < retries) || (e.code === 0x41 && i < max41)) {
           await new Promise((r) => setTimeout(r, delay));
           continue;
         }
@@ -450,10 +483,11 @@ class ViscaCamera extends EventEmitter {
     if (key === this.lastDrive) return;
     this.lastDrive = key;
     this.t.send(body);
-    if (panDir === 0x03 && tiltDir === 0x03) this._resendStop(body);
+    this._resendStop(body);
   }
 
-  // Su UDP un pacchetto di stop perso farebbe continuare il movimento: lo ripetiamo.
+  // Su UDP un pacchetto perso farebbe continuare il movimento (stop) o lascerebbe ferma la testa con
+  // la freccia premuta (partenza): si ripete una volta.
   _resendStop(body) {
     if (this.opts.mode === 'tcp') return;
     setTimeout(() => {
@@ -472,7 +506,7 @@ class ViscaCamera extends EventEmitter {
     if (key === this.lastZoom) return;
     this.lastZoom = key;
     this.t.send(body);
-    if (body[3] === 0x00) this._resend(body, () => this.lastZoom === key);
+    this._resend(body, () => this.lastZoom === key);
   }
 
   // f in [-1, 1]: >0 lontano (far), <0 vicino (near)
@@ -522,7 +556,7 @@ class ViscaCamera extends EventEmitter {
 
   // pan e tilt con il segno (complemento a due), nelle unità della camera
   async readPT(quiet = true) {
-    const pt = await this.t.inquire([0x09, 0x06, 0x12], quiet ? this.tm.readTimeoutMs : 900, quiet);
+    const pt = await this.t.inquire([0x09, 0x06, 0x12], quiet ? this.tm.readTimeoutMs : 900, quiet, isPT);
     const data = pt.subarray(2, pt.length - 1);
     if (data.length !== 8 && data.length !== 9) throw new Error(t('visca.badPosition', { reply: hex(pt) }));
     const digits = data.length - 4;
@@ -530,7 +564,7 @@ class ViscaCamera extends EventEmitter {
   }
 
   async readZoom(quiet = true) {
-    const zr = await this.t.inquire([0x09, 0x04, 0x47], quiet ? this.tm.readTimeoutMs : 900, quiet);
+    const zr = await this.t.inquire([0x09, 0x04, 0x47], quiet ? this.tm.readTimeoutMs : 900, quiet, isWord);
     if (zr.length !== 7) throw new Error(t('visca.badZoom', { reply: hex(zr) }));
     return fromNibbles(zr.subarray(2, 6));
   }
@@ -545,7 +579,7 @@ class ViscaCamera extends EventEmitter {
       // eslint-disable-next-line no-await-in-loop
       p = await this._getPositionOnce();
       if (prev && p.pan.raw === prev.pan.raw && p.tilt.raw === prev.tilt.raw && p.zoom === prev.zoom) break;
-      if (Date.now() > end) throw new Error(t('save.notStill'));
+      if (Date.now() > end) throw Object.assign(new Error(t('save.notStill')), { code: 'NOTSTILL' });
       prev = p;
       // eslint-disable-next-line no-await-in-loop
       await sleep(this.tm.pollMs);
@@ -564,7 +598,7 @@ class ViscaCamera extends EventEmitter {
   }
 
   async _getPositionOnce() {
-    const pt = await this.t.inquire([0x09, 0x06, 0x12]);
+    const pt = await this.t.inquire([0x09, 0x06, 0x12], 900, false, isPT);
     // risposta: y0 50 [pan: 4 o 5 nibble] [tilt: 4 nibble] FF
     const data = pt.subarray(2, pt.length - 1);
     if (data.length !== 8 && data.length !== 9) {
@@ -574,17 +608,17 @@ class ViscaCamera extends EventEmitter {
     const pan = { raw: fromNibbles(data.subarray(0, panDigits)), digits: panDigits };
     const tilt = { raw: fromNibbles(data.subarray(panDigits)), digits: 4 };
 
-    const zr = await this.t.inquire([0x09, 0x04, 0x47]);
+    const zr = await this.t.inquire([0x09, 0x04, 0x47], 900, false, isWord);
     if (zr.length !== 7) throw new Error(t('visca.badZoom', { reply: hex(zr) }));
     const zoom = fromNibbles(zr.subarray(2, 6));
 
     let focusAuto = true;
     let focus = null;
     try {
-      const fm = await this.t.inquire([0x09, 0x04, 0x38]);
+      const fm = await this.t.inquire([0x09, 0x04, 0x38], 900, false, isFlag);
       focusAuto = fm[2] !== 0x03;
       if (!focusAuto) {
-        const fp = await this.t.inquire([0x09, 0x04, 0x48]);
+        const fp = await this.t.inquire([0x09, 0x04, 0x48], 900, false, isWord);
         if (fp.length === 7) focus = fromNibbles(fp.subarray(2, 6));
       }
     } catch (_) {
@@ -615,21 +649,24 @@ class ViscaCamera extends EventEmitter {
   // Pan/tilt con arrivo dallo stesso verso: se l'ultimo tratto andrebbe nel verso opposto a quello
   // del salvataggio (o è troppo corto per riprendere il gioco), prima si va un po' oltre dall'altra
   // parte e poi sul punto. Così il punto d'arrivo non dipende da dove parte la camera.
-  async _goPT(tgt, cur, check) {
+  // withZoom: lo zoom parte insieme (l'ultimo tratto lo controlla, e lo rimanda se manca).
+  async _goPT(tgt, cur, check, withZoom = false) {
+    const groups = withZoom ? ['pt', 'zoom'] : ['pt'];
     const ap = tgt.noApproach ? null : this._approach();
     if (ap && cur) {
       const pre = { ...tgt };
       let need = false;
       for (const k of ['pan', 'tilt']) {
         const dir = (tgt.approach && tgt.approach[k]) || 1;
+        if (!ap[k] || Math.abs(tgt[k] - cur[k]) <= this._tol(k)) continue; // asse già lì: non si tocca
         if ((tgt[k] - cur[k]) * dir < ap[k]) { pre[k] = tgt[k] - dir * ap[k]; need = true; }
       }
       if (need) {
         this.emit('trace', 'i', t('visca.approach', { pan: pre.pan, tilt: pre.tilt }));
-        await this._goGroup(['pt'], pre, check, { loose: true });
+        await this._goGroup(groups, pre, check, { loose: true });
       }
     }
-    const r = await this._goGroup(['pt'], tgt, check);
+    const r = await this._goGroup(groups, tgt, check);
     for (const k of ['pan', 'tilt']) {
       if (ap) this.lastDir[k] = (tgt.approach && tgt.approach[k]) || 1;
       else if (cur && tgt[k] !== cur[k]) this.lastDir[k] = Math.sign(tgt[k] - cur[k]);
@@ -642,11 +679,17 @@ class ViscaCamera extends EventEmitter {
   absZoom(z, cancelled) { return this._cmd(this._zoomBody(z), { cancelled }); }
 
   // Arrivo dallo stesso verso (contro il gioco meccanico della testa): attivo salvo che sia spento
-  // nelle Impostazioni. over = di quanto si passa oltre il punto quando serve.
+  // nelle Impostazioni. «auto» (1.6.0): solo sugli assi dove la taratura ha misurato gioco, perché il
+  // passaggio oltre il punto si vede in onda. over = di quanto si passa oltre quando serve.
   _approach() {
     const a = typeof this.opts.getApproach === 'function' ? this.opts.getApproach() : null;
     if (a && a.on === false) return null;
     const b = (this.profile && this.profile.backlash) || {};
+    if (a && a.on === 'auto') {
+      const out = {};
+      for (const k of ['pan', 'tilt']) if (b[k]) out[k] = Math.max(this.tm.approachOver, 2 * b[k]);
+      return Object.keys(out).length ? out : null;
+    }
     const over = (k) => Math.max(this.tm.approachOver, 2 * (b[k] || 0));
     return { pan: over('pan'), tilt: over('tilt') };
   }
@@ -685,7 +728,8 @@ class ViscaCamera extends EventEmitter {
         await this._cmd(body(g), { cancelled: check.cancelled });
       }
     };
-    await send(groups);
+    // solo i gruppi che mancano: uno zoom rimandato uguale farebbe rimettere a fuoco la camera
+    await send(r0 ? groups.filter((g) => (g === 'pt' ? !within(r0, 'pan') || !within(r0, 'tilt') : !within(r0, 'zoom'))) : groups);
     let sentAt = Date.now();
     const deadline = t0 + this.tm.groupTimeoutMs;
     let resent = 0;
@@ -720,6 +764,13 @@ class ViscaCamera extends EventEmitter {
         if (resent >= this.tm.maxResend) return { ok: false, ms: Date.now() - t0, resent, at: r };
         resent += 1;
         const miss = groups.filter((g) => (g === 'pt' ? !within(r, 'pan') || !within(r, 'tilt') : !within(r, 'zoom')));
+        // due gruppi insieme e uno solo è arrivato: la camera scarta (o interrompe) i comandi mentre si
+        // muove. Da qui in poi un gruppo alla volta, e lo si ricorda nel profilo
+        if (groups.length > 1 && miss.length === 1 && !this.seqOnly) {
+          this.seqOnly = true;
+          this.emit('trace', 'i', t('visca.seqLearned'));
+          this.emit('learn', { recall: { order: 'seq' } });
+        }
         this.emit('trace', 'i', t('visca.resend', { what: miss.map((g) => t(`visca.what.${g === 'pt' ? 'move' : 'zoom'}`)).join(' + ') }));
         // eslint-disable-next-line no-await-in-loop
         await send(miss);
@@ -730,14 +781,37 @@ class ViscaCamera extends EventEmitter {
     }
   }
 
-  // Ordine del richiamo. «auto» (predefinito): se l'inquadratura è più larga prima si allarga e poi
+  // Zoom e movimento insieme (1.6.0): un solo movimento fluido invece di due tratti. Si prova con ogni
+  // camera; se una scarta il secondo comando ci se ne accorge dalla posizione, si rimanda e da lì si va
+  // un gruppo alla volta. L'impostazione recallTogether ('on' | 'off') forza l'una o l'altra cosa.
+  _together() {
+    const w = typeof this.opts.getTogether === 'function' ? this.opts.getTogether() : 'auto';
+    if (w === 'on') return true;
+    if (w === 'off') return false;
+    const p = this.profile;
+    const order = (p && p.recall && p.recall.order) || 'auto';
+    if (order === 'parallel') return true;
+    if (order !== 'auto' || this.seqOnly) return false;
+    return !(p && p.summary); // tarata con le versioni prima della 1.6: «auto» voleva dire «non le accetta»
+  }
+
+  // Pan e tilt arrivano più o meno insieme (movimento in diagonale, non a L): si rallenta l'asse che ha
+  // meno strada. Con prudenza (mai sotto metà): la scala delle velocità cambia da camera a camera.
+  static syncSpeeds(ps, ts, dPan, dTilt) {
+    const a = Math.abs(dPan) / ps;
+    const b = Math.abs(dTilt) / ts;
+    if (!a || !b) return { ps, ts };
+    const f = Math.max(0.5, Math.sqrt(Math.min(a, b) / Math.max(a, b)));
+    return a < b ? { ps: Math.max(1, Math.round(ps * f)), ts } : { ps, ts: Math.max(1, Math.round(ts * f)) };
+  }
+
+  // Ordine quando si va un gruppo alla volta: se l'inquadratura è più larga prima si allarga e poi
   // ci si sposta, se è più stretta prima ci si sposta e poi si stringe, come farebbe un operatore.
   // Un gruppo alla volta perché molte camere economiche scartano un comando mentre la testa si muove
-  // (o interrompono il movimento in corso). «parallel» solo se la taratura ha visto che la camera
-  // accetta zoom e movimento insieme.
+  // (o interrompono il movimento in corso).
   _recallOrder(cur, tgt) {
     const order = (this.profile && this.profile.recall && this.profile.recall.order) || 'auto';
-    if (order === 'parallel') return [['pt', 'zoom']];
+    if (this._together()) return [['pt', 'zoom']];
     if (order === 'zoomFirst') return [['zoom'], ['pt']];
     if (order === 'moveFirst') return [['pt'], ['zoom']];
     return cur && tgt.zoom < cur.zoom ? [['zoom'], ['pt']] : [['pt'], ['zoom']];
@@ -762,7 +836,7 @@ class ViscaCamera extends EventEmitter {
     const manual = pos.focusAuto === false && pos.focus != null;
     const soft = async (what, body) => {
       try {
-        await this._cmd(body, { cancelled: isCancelled });
+        await this._cmd(body, { cancelled: isCancelled, max41: 4 });
       } catch (e) {
         if (e.code === 'CANCELLED') throw e;
         this.emit('log', t('visca.recall', { what: t(`visca.what.${what}`), error: e.message }));
@@ -789,23 +863,26 @@ class ViscaCamera extends EventEmitter {
     }
     const t0 = Date.now();
     if (!hasZoom) tgt.zoom = cur.zoom; // inquadratura senza zoom (vecchia o incompleta): lo zoom resta com'è
-    let plan = this._recallOrder(cur, tgt);
-    // con l'arrivo dallo stesso verso pan/tilt fanno gruppo a sé (servono due tratti)
-    if (this._approach() && plan.length === 1) plan = tgt.zoom < cur.zoom ? [['zoom'], ['pt']] : [['pt'], ['zoom']];
+    Object.assign(tgt, ViscaCamera.syncSpeeds(ps, ts, tgt.pan - cur.pan, tgt.tilt - cur.tilt));
+    const plan = this._recallOrder(cur, tgt);
     const steps = [];
     for (const groups of plan) {
       let r;
-      if (groups.length === 1 && groups[0] === 'pt') {
+      if (groups[0] === 'pt') {
         // eslint-disable-next-line no-await-in-loop
-        r = await this._goPT(tgt, cur, check);
+        r = await this._goPT(tgt, cur, check, groups.length > 1);
       } else {
         // eslint-disable-next-line no-await-in-loop
         r = await this._goGroup(groups, tgt, check);
       }
       steps.push(`${groups.join('+')} ${r.skipped ? '=' : `${(r.ms / 1000).toFixed(1)} s`}${r.resent ? ` ×${r.resent + 1}` : ''}`);
     }
-    // fuoco alla fine, a testa ferma
-    await soft('focusMode', [0x01, 0x04, 0x38, manual ? 0x03 : 0x02]);
+    // fuoco alla fine, a testa ferma; il modo si manda solo se è diverso (altrimenti la camera
+    // ricomincia a cercare il fuoco a ogni richiamo)
+    let mode = null;
+    try { mode = (await this.t.inquire([0x09, 0x04, 0x38], this.tm.readTimeoutMs, true, isFlag))[2]; } catch (_) { mode = null; }
+    check();
+    if (mode !== (manual ? 0x03 : 0x02)) await soft('focusMode', [0x01, 0x04, 0x38, manual ? 0x03 : 0x02]);
     if (manual) await soft('focus', [0x01, 0x04, 0x48, ...toNibbles(pos.focus, 4)]);
     // controllo finale: un comando successivo può aver spostato un asse già arrivato
     let misses = [];

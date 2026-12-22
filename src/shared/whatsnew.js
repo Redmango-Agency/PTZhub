@@ -18,6 +18,36 @@
 
   const ENTRIES = [
     {
+      version: '1.6.0',
+      todo: [],
+      changes: [
+        {
+          it: 'Puoi dare a ogni inquadratura i tasti che vuoi, anche combinazioni: apri l\'inquadratura con la matita e premi «Assegna». Il tasto scelto si legge sulla miniatura.',
+          en: 'You can give each preset the keys you want, combinations included: open the preset with the pencil and press “Assign”. The chosen key is shown on the thumbnail.',
+        },
+        {
+          it: 'Un tasto da solo funziona con PTZ Hub in primo piano; con Ctrl o Alt funziona anche mentre usi OBS o Zoom.',
+          en: 'A single key works with PTZ Hub in front; with Ctrl or Alt it also works while you use OBS or Zoom.',
+        },
+        {
+          it: 'Camere di rete: l\'inquadratura arriva in un solo movimento, con lo zoom insieme alla testa. Se la camera non lo accetta, PTZ Hub se ne accorge e va un passo alla volta.',
+          en: 'Network cameras: a preset is reached in a single movement, with the zoom moving along with the head. If the camera does not accept it, PTZ Hub notices and goes one step at a time.',
+        },
+        {
+          it: 'Camere USB: niente più piccolo movimento su e giù richiamando un\'inquadratura dopo aver usato lo zoom.',
+          en: 'USB cameras: no more small up-and-down move when recalling a preset after using the zoom.',
+        },
+        {
+          it: 'Premere due volte la stessa inquadratura non fa più ripartire il movimento da capo.',
+          en: 'Pressing the same preset twice no longer restarts the movement.',
+        },
+        {
+          it: 'I tasti «impulso» (su, giù, zoom…) di Stream Deck e tastiera seguono Lento e Veloce scelti in Regia: prima andavano sempre forte.',
+          en: 'The “pulse” keys (up, down, zoom…) of Stream Deck and keyboard follow Slow and Fast chosen in the control room: before, they always went fast.',
+        },
+      ],
+    },
+    {
       version: '1.5.11',
       todo: [],
       changes: [

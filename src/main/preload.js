@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('ptz', {
   centerLearn: (m) => ipcRenderer.invoke('cam:centerLearn', m),
   recallPreset: (id, speed, opts) => ipcRenderer.invoke('cam:recallPreset', id, speed, opts),
   setActive: (id) => ipcRenderer.send('cam:setActive', id),
+  run: (action) => ipcRenderer.send('hub:run', action),
+  suspendHotkeys: (on) => ipcRenderer.send('keys:suspend', on),
   setEditing: (on) => ipcRenderer.send('ui:editing', on),
   reconnect: () => ipcRenderer.invoke('cam:reconnect'),
   apiInfo: () => ipcRenderer.invoke('api:info'),

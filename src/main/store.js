@@ -48,7 +48,8 @@ const DEFAULT_SETTINGS = {
   updates: {
     check: true, // controlla su GitHub se è uscita una nuova versione (avvisa soltanto)
   },
-  shortcuts: {}, // funzione -> combinazione globale, es. { "stop": "F13", "preset:<id>": "Control+Alt+Shift+A" }
+  shortcuts: {}, // funzione -> combinazioni (shared/keys.js), es. { "stop": ["F13"], "preset:<id>": ["Q", "Control+Alt+A"] }
+  globalPlainKeys: false, // F1–F12 e tastierino numerico assegnati: anche con altri programmi in primo piano
   alwaysOnTop: false,
   globalHotkeys: false,
   // vista della finestra: completa, compatta (colonna sul bordo) o laterale (linguetta sul bordo)
@@ -61,7 +62,11 @@ const DEFAULT_SETTINGS = {
   // profilo misurato dalla taratura per camera (velocità, passo minimo, ordine del richiamo, precisione)
   camProfiles: {},
   // richiamo: pan/tilt arrivano sempre dallo stesso verso (contro il gioco meccanico): 'on' | 'off'
-  recallApproach: 'on',
+  // 'auto' (1.6.0) = solo dove la taratura ha misurato gioco: il passaggio oltre il punto si vede in onda
+  recallApproach: 'auto',
+  // richiamo: zoom e movimento insieme: 'auto' (si prova e ci si adatta alla camera) | 'on' | 'off'
+  recallTogether: 'auto',
+  settingsRev: 2,
   // «Centra qui»: taratura misurata per camera (fattori per asse e fascia di zoom, vedi shared/center.js)
   centerCal: {},
   bounds: null, // posizione e dimensioni della vista completa
@@ -136,6 +141,8 @@ class Store {
     const legacyCompact = s.compact === true && !(s.view && s.view.mode);
     delete s.compact;
     this.settings = merge(DEFAULT_SETTINGS, s);
+    // fino alla 1.5 'on' era il valore di partenza di tutti, non una scelta: diventa 'auto'
+    if (!s.settingsRev && s.recallApproach === 'on') this.settings.recallApproach = 'auto';
     // oggetto nuovo: merge() può restituire lo stesso oggetto dei valori predefiniti
     const v = this.settings.view || {};
     const mode = legacyCompact ? 'compact' : v.mode;

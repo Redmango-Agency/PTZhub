@@ -57,7 +57,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
   // 2. Ordine «auto»: per stringere prima ci si sposta poi si zooma; per allargare prima lo zoom
   {
-    const { fake, cam, traces } = await setup();
+    const { fake, cam, traces } = await setup({}, { getTogether: () => 'off' });
     fake.place({ pan: 0, tilt: 0, zoom: 0x3000 });
     await cam.gotoPosition(viscaPos(-200, 50, 0x0800), 1);
     const done1 = traces.filter((x) => /zoom.*→.*pt|pt.*→.*zoom/.test(x)).pop();

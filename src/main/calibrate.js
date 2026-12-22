@@ -223,7 +223,7 @@ async function calibrateVisca(cam, { cancelled, progress, timing }) {
       // eslint-disable-next-line no-await-in-loop
       await back(start);
     }
-    const order = parallelOk === 2 ? 'parallel' : 'auto';
+    const order = parallelOk === 2 ? 'parallel' : 'seq';
     const all = rep.completions.flat();
     const completions = !all.length ? 'none' : (all.some((x) => x > 400) ? 'arrival' : 'immediate');
 
@@ -505,7 +505,7 @@ async function calibrateUsbClassic(cam, { cancelled, progress, timing }) {
     // eslint-disable-next-line no-await-in-loop
     await cam.gotoPosition(startPos, 1, () => cancelled());
   }
-  const order = together === 2 ? 'parallel' : 'auto';
+  const order = together === 2 ? 'parallel' : 'seq';
 
   // 4. precisione: lo stesso punto (verificato) da due partenze
   for (const s of [-1, 1]) {

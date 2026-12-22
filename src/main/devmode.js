@@ -103,6 +103,7 @@ class DevMode {
       motion: sanitize(s.motion || {}),
       profiles: sanitize(s.camProfiles || {}),
       recallApproach: s.recallApproach,
+      recallTogether: s.recallTogether,
       calibration: this.cal,
     };
   }

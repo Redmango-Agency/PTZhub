@@ -4,6 +4,31 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 
 ## [Non ancora pubblicata]
 
+## [1.6.0] — 2026-12-22
+
+### Aggiunto
+- **Tasti a scelta per ogni inquadratura e funzione** (fino a 3 ciascuna): tasto singolo, con Maiusc, o combinazione. Si assegnano dall'editor dell'inquadratura (anche mentre la si crea), da «Tasti» in Regia e da Impostazioni › Comandi esterni › Funzioni e tasti. Tasto singolo = con PTZ Hub in primo piano, anche nelle viste Compatta e Laterale; con Ctrl, Alt o ⌘, oppure F13–F24 = ovunque. Il primo tasto si legge sulla miniatura. Un tasto scelto viene prima di quelli di serie 1–9 e 0; Esc, Spazio, frecce, PagSu/PagGiù e +/− del tastierino restano riservati. Regole in `src/shared/keys.js`.
+- «F1–F12 e tastierino anche fuori da PTZ Hub» (spento di default), per tastierini USB e tastiere macro semplici.
+- «Zoom e movimento insieme» in Impostazioni › Telecamera › Movimento: Automatico, Sempre insieme, Uno alla volta.
+- Camere di rete che si muovono ma non dicono dove si trovano (o ignorano le posizioni assolute): l'inquadratura si salva da sola nella memoria interna della camera, con un avviso.
+
+### Cambiato
+- **Richiamo in un solo movimento** (VISCA): zoom, pan e tilt partono insieme invece di due tratti. Se la camera scarta il secondo comando PTZ Hub lo vede dalla posizione, lo rimanda, e da lì in poi va un gruppo alla volta, ricordandolo nel profilo. Le camere tarate con una versione precedente come «un gruppo alla volta» restano così.
+- **Niente più passaggio oltre il punto** di default: «Arrivo sempre dallo stesso verso» era acceso per tutti e in onda si vedeva andare oltre e tornare. Ora si fa solo sugli assi dove la taratura ha misurato gioco, o accendendolo a mano.
+- Pan e tilt arrivano più o meno insieme (movimento in diagonale), VISCA e ONVIF.
+- Al richiamo il modo del fuoco si manda solo se è diverso, e lo zoom solo se cambia: la camera non rimette a fuoco senza motivo (VISCA).
+- Gli impulsi (`nudge`, `zoom`) senza velocità indicata seguono Lento/Veloce della Regia; prima erano fissi al 60%. Chi vuole la velocità di prima aggiunge `speed=0.6` all'indirizzo.
+
+### Corretto
+- **VISCA, risposte in ritardo**: una risposta arrivata dopo il tempo massimo veniva abbinata alla domanda successiva, e da lì slittavano tutte (salvataggi e richiami che fallivano a caso con rete o camera lente). Ora si controlla la forma della risposta e quelle in ritardo si scartano.
+- VISCA su UDP: anche il comando di partenza si ripete una volta (se si perdeva, la testa restava ferma con la freccia premuta). Sony: numerazione azzerata quando la camera non risponde (dopo un riavvio rifiutava tutto).
+- VISCA: camera senza comandi del fuoco, il richiamo restava in attesa circa 5 secondi.
+- **ONVIF**: camere senza GetStatus (facoltativo) risultavano «non risponde» anche se funzionavano; una sola risposta persa bastava a dare errore; STOP e comandi manuali potevano essere seguiti da un rinvio della posizione; le memorie interne fallivano sulle camere che scelgono da sole il codice della memoria; camere che rifiutano la velocità nei movimenti assoluti; precisione del richiamo: si tenta una correzione già oltre 0,0015 (prima 0,005, quasi 1 grado).
+- **Camere USB «eco»**: dopo uno zoom fatto con PTZ Hub il richiamo credeva che fosse stato usato il telecomando e faceva «su e giù»; un clic dato durante un richiamo poteva partire dal punto d'arrivo del richiamo invece che da dove stava la testa; uno zoom lento a partire veniva preso per fermo e corretto avanti e indietro. Se lo zoom mostra che è stato usato il telecomando, il salvataggio avvisa.
+- Stesso tasto o miniatura premuti più volte durante il richiamo: il movimento non riparte più da capo.
+- Salvataggio durante un richiamo: il richiamo si ferma davvero prima della lettura; una risposta persa non fa fallire il salvataggio.
+- Mentre si sceglie una combinazione i tasti globali sono sospesi: prima premerne una già in uso muoveva la camera.
+
 ## [1.5.11] — 2026-12-12
 
 ### Corretto
@@ -180,6 +205,7 @@ Tutte le versioni di PTZ Hub (fino alla 1.3 si chiamava PTZ Panel). Il formato s
 - Ricerca automatica della telecamera e del flusso video, installer per Windows.
 
 [Non ancora pubblicata]: https://github.com/Redmango-Agency/PTZhub/compare/v1.5.11...HEAD
+[1.6.0]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.6.0
 [1.5.11]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.11
 [1.5.10]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.10
 [1.5.9]: https://github.com/Redmango-Agency/PTZhub/releases/tag/v1.5.9

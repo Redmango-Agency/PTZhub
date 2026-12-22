@@ -137,7 +137,7 @@
     out.tol = pos(p.tol, 1e6);
     out.backlash = pos(p.backlash, 1e6); // gioco meccanico visto nelle letture (allunga il passaggio oltre)
     const order = p.recall && p.recall.order;
-    out.recall = { order: ['auto', 'parallel', 'zoomFirst', 'moveFirst'].includes(order) ? order : 'auto' };
+    out.recall = { order: ['auto', 'parallel', 'seq', 'zoomFirst', 'moveFirst'].includes(order) ? order : 'auto' };
     if (num(p.pulseMs) && p.pulseMs > 0 && p.pulseMs <= 2000) out.pulseMs = Math.round(p.pulseMs);
     if (num(p.arriveMs) && p.arriveMs > 0) out.arriveMs = Math.round(p.arriveMs);
     if (typeof p.completions === 'string') out.completions = p.completions.slice(0, 20);

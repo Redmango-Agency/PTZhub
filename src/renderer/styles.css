@@ -550,25 +550,27 @@ dialog::backdrop { background: rgba(29, 29, 31, .32); }
 .copied:not(:empty)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
 .cmd-table { overflow-y: auto; padding: 4px 18px 10px; flex: 1; min-height: 0; }
 .cmd-sec { margin: 14px 8px 6px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .03em; text-transform: uppercase; }
-.cmd-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px 96px 44px; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; }
+.cmd-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px) 44px; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; }
 .cmd-row.capturing { background: #F7FAFF; }
 .cmd-row .label { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; font-weight: 500; }
 .cmd-row .label .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cmd-row .label .thumb { width: 54px; height: 30px; aspect-ratio: auto; border-radius: 6px; flex: none; }
 .cmd-row .label .thumb .num-big, .cmd-row .label .thumb .num-over { font-size: 14px; }
 .cmd-row .label .thumb .ph-glyph { display: none; }
-.key-cell { position: relative; min-width: 0; }
+.key-cell { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .key-chip {
-  height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center; padding: 0 26px;
-  font-family: var(--mono); font-size: 12.5px; background: var(--surface); color: var(--muted-2); border: 1px dashed var(--field-line);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  height: 30px; border-radius: 9px; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px;
+  font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; flex: none;
 }
-.key-chip.set { background: var(--bg); color: var(--text); border: 1px solid var(--line); }
-.key-chip.capturing { background: var(--blue-tint); color: var(--blue-ink); border: 1.5px solid var(--blue); font-family: var(--font); animation: blink 1.4s infinite; }
-.kc-clear { position: absolute; right: 5px; top: 50%; margin-top: -11px; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--muted-2); }
+.key-chip.set { background: var(--bg); border: 1px solid var(--line); padding-right: 4px; }
+.key-chip.capturing { background: var(--blue-tint); color: var(--blue-ink); border: 1.5px solid var(--blue); animation: blink 1.4s infinite; }
+.kc-clear { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--muted-2); }
 .kc-clear:hover { background: var(--fill-2); color: var(--text); }
-.cmd-row .b-assign { height: 32px; border-radius: 9px; background: var(--fill); font-size: 13px; }
-.cmd-row .b-assign:hover { background: #E8E8EE; }
+.key-cell .b-assign { height: 30px; padding: 0 12px; border-radius: 9px; background: var(--fill); font-size: 13px; flex: none; }
+.key-cell .b-assign:hover { background: #E8E8EE; }
+.ed-keys { flex: none; }
+.ed-keys .key-cell { flex-wrap: nowrap; }
+.preset .p-key { flex: none; max-width: 45%; height: 22px; min-width: 22px; padding: 0 5px; font-size: 11px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-row .b-url { width: 44px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--link); }
 .cmd-row .b-url:hover { background: var(--blue-soft); }
 .cmd-empty { padding: 18px 8px; color: var(--muted); font-size: 13.5px; }

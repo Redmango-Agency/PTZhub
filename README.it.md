@@ -31,7 +31,7 @@ PTZ Hub ti dà anteprima dal vivo, frecce (lente o veloci), zoom e fuoco, e **in
 
 - **Inquadrature con editor dedicato**: «+ Nuova inquadratura» apre l'editor con anteprima e comandi; posizioni la camera e salvi. Vengono memorizzate le coordinate esatte (pan, tilt, zoom, fuoco) lette dalla camera, più una miniatura. Al richiamo la testa torna esattamente lì.
 - **Inquadrature separate per ogni account** Windows o Mac, con esportazione e importazione.
-- **Richiamo rapido**: clic sulla miniatura, tasti `1`–`9` e `0`, oppure scorciatoie globali che funzionano anche con OBS, vMix o PowerPoint in primo piano.
+- **Richiamo rapido**: clic sulla miniatura, tasti `1`–`9` e `0`, oppure **i tasti che scegli tu per ogni inquadratura**: singoli con PTZ Hub in primo piano, combinazioni che funzionano anche con OBS, vMix o PowerPoint in primo piano.
 - **Anteprima video** RTSP (ffmpeg incluso) o USB, griglia dei terzi, rotazione 180° per montaggio a soffitto.
 - **Comandi manuali**: frecce a schermo e da tastiera in un cerchio con Home al centro (un clic sposta di pochissimo per centrare l'inquadratura, tenendo premuto la camera si muove; **Lento** = movimento fine, **Veloce**, Maiusc = sempre lento), zoom, fuoco automatico/manuale, Home, **STOP** (`Esc` o `Spazio`).
 - **Pensato per la diretta**: finestra sempre in primo piano, stop di sicurezza al rilascio, alla perdita del fuoco e alla chiusura; STOP interrompe anche un richiamo in corso.

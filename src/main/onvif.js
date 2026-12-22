@@ -344,6 +344,10 @@ class OnvifCamera extends EventEmitter {
     this.state = 'disconnected';
     this.healthTimer = null;
     this.keepAlive = null;
+    this.gen = 0; // STOP, Home e comandi manuali fermano un richiamo in corso (niente rinvii dopo)
+    this.healthFails = 0;
+    this.posStatic = false; // la camera dichiara sempre la stessa posizione: non ci si può fidare
+    this.slotTokens = new Map(); // nome della memoria -> token dato dalla camera
   }
 
   _setState(state, detail = '') {
@@ -374,8 +378,13 @@ class OnvifCamera extends EventEmitter {
       if (this.inflight) return;
       try {
         await this.c.ptz(`<tptz:GetStatus>${this.c.pt()}</tptz:GetStatus>`);
+        this.healthFails = 0;
         this._setState('connected');
       } catch (e) {
+        // «funzione non disponibile»: la camera risponde, quindi è collegata (GetStatus è facoltativo)
+        if (e.status && !e.auth) { this.healthFails = 0; this._setState('connected'); return; }
+        this.healthFails += 1;
+        if (!e.auth && this.healthFails < 2) return; // una risposta persa non è una camera spenta
         this._setState('error', authDetail(e));
         // password cambiata nella camera: niente controlli ogni 4 secondi, si ricollega più tardi
         if (e.auth) { clearInterval(this.healthTimer); this._retryLater(AUTH_RETRY_MS); }
@@ -456,6 +465,7 @@ class OnvifCamera extends EventEmitter {
   }
 
   move(x, y) {
+    if (x || y) this.gen += 1;
     if (this.opts.invertPan) x = -x;
     if (this.opts.invertTilt) y = -y;
     this.vel.x = clamp(x, -1, 1);
@@ -464,6 +474,7 @@ class OnvifCamera extends EventEmitter {
   }
 
   zoom(z) {
+    if (z) this.gen += 1;
     this.vel.z = clamp(z, -1, 1);
     this._flush();
   }
@@ -498,11 +509,13 @@ class OnvifCamera extends EventEmitter {
   }
 
   async home() {
+    this.gen += 1;
     await this._waitIdle();
     try { await this.c.ptz(`<tptz:GotoHomePosition>${this.c.pt()}</tptz:GotoHomePosition>`); } catch (e) { this.emit('log', e.message); }
   }
 
   stopAll() {
+    this.gen += 1;
     this.vel = { x: 0, y: 0, z: 0 };
     this._flush();
     this.focus(0);
@@ -514,26 +527,27 @@ class OnvifCamera extends EventEmitter {
   async _status() {
     const r = await this.c.ptz(`<tptz:GetStatus>${this.c.pt()}</tptz:GetStatus>`);
     const pos = section(r, 'Position');
-    if (!pos) throw new Error(t('onvif.noPosition'));
+    if (!pos) throw Object.assign(new Error(t('onvif.noPosition')), { code: 'NOPOS' });
     const pt = emptyTagAttrs(pos, 'PanTilt');
     const zm = emptyTagAttrs(pos, 'Zoom');
     const x = parseFloat(attr(pt, 'x'));
     const y = parseFloat(attr(pt, 'y'));
     const zoom = parseFloat(attr(zm, 'x'));
-    if ([x, y].some(Number.isNaN)) throw new Error(t('onvif.badPosition'));
+    if ([x, y].some(Number.isNaN)) throw Object.assign(new Error(t('onvif.badPosition')), { code: 'NOPOS' });
     return { kind: 'onvif', x, y, zoom: Number.isNaN(zoom) ? null : zoom };
   }
 
   // Salvataggio: si aspetta che la testa sia ferma (due letture uguali di fila, al massimo 3 s)
   async getPosition() {
     await this._waitIdle();
+    if (this.posStatic) throw Object.assign(new Error(t('onvif.static')), { code: 'NOPOS' });
     let prev = null;
     const end = Date.now() + 3000;
     for (;;) {
       // eslint-disable-next-line no-await-in-loop
       const p = await this._status();
       if (prev && Math.abs(p.x - prev.x) < 0.001 && Math.abs(p.y - prev.y) < 0.001 && Math.abs((p.zoom || 0) - (prev.zoom || 0)) < 0.002) return p;
-      if (Date.now() > end) throw new Error(t('save.notStill'));
+      if (Date.now() > end) throw Object.assign(new Error(t('save.notStill')), { code: 'NOTSTILL' });
       prev = p;
       // eslint-disable-next-line no-await-in-loop
       await sleep(150);
@@ -545,24 +559,48 @@ class OnvifCamera extends EventEmitter {
   // Se la camera non risponde a GetStatus si resta al comando semplice di prima.
   async gotoPosition(pos, speed01 = 1, cancelled = null) {
     if (!pos || pos.kind !== 'onvif') throw new Error(t('onvif.incompatible'));
+    this.gen += 1;
+    const gen = this.gen;
     // uno stop ancora in coda non deve interrompere il richiamo
     await this._waitIdle();
     // ma se nel frattempo è arrivato STOP (o un altro comando) il richiamo non parte più
-    const check = () => { if (cancelled && cancelled()) throw cancelledError(); };
+    const check = () => { if (this.gen !== gen || (cancelled && cancelled())) throw cancelledError(); };
     check();
-    const s = clamp(speed01, 0.05, 1).toFixed(2);
+    let start = null;
+    try { start = await this._status(); } catch (_) { start = null; }
+    check();
+    // pan e tilt arrivano insieme (diagonale, non a L): più piano l'asse con meno strada
+    const sp = { x: clamp(speed01, 0.05, 1), y: clamp(speed01, 0.05, 1) };
+    if (start) {
+      const dx = Math.abs(pos.x - start.x);
+      const dy = Math.abs(pos.y - start.y);
+      if (dx > 0.001 && dy > 0.001) {
+        const f = Math.max(0.5, Math.sqrt(Math.min(dx, dy) / Math.max(dx, dy)));
+        if (dx < dy) sp.x = Math.max(0.05, sp.x * f); else sp.y = Math.max(0.05, sp.y * f);
+      }
+    }
+    let withSpeed = true;
     const zoomPart = pos.zoom == null ? '' : `<tt:Zoom x="${pos.zoom}"/>`;
     const zoomSpeed = pos.zoom == null ? '' : '<tt:Zoom x="1"/>';
     const send = () => {
       this.emit('trace', '→', `AbsoluteMove x=${pos.x} y=${pos.y}${pos.zoom == null ? '' : ` zoom=${pos.zoom}`}`);
       return this.c.ptz(`<tptz:AbsoluteMove>${this.c.pt()}<tptz:Position><tt:PanTilt x="${pos.x}" y="${pos.y}"/>${zoomPart}</tptz:Position>`
-        + `<tptz:Speed><tt:PanTilt x="${s}" y="${s}"/>${zoomSpeed}</tptz:Speed></tptz:AbsoluteMove>`);
+        + `${withSpeed ? `<tptz:Speed><tt:PanTilt x="${sp.x.toFixed(2)}" y="${sp.y.toFixed(2)}"/>${zoomSpeed}</tptz:Speed>` : ''}</tptz:AbsoluteMove>`);
     };
-    await send();
+    try {
+      await send();
+    } catch (e) {
+      // alcune camere rifiutano la velocità nei movimenti assoluti: si riprova senza
+      if (!e.status || e.auth) throw e;
+      check();
+      withSpeed = false;
+      await send();
+    }
     const tm = this.tm || {};
-    const tol = { x: 0.005, y: 0.005, zoom: 0.01 };
+    const tol = { x: 0.005, y: 0.005, zoom: 0.01 }; // oltre: avviso
+    const fine = { x: 0.0015, y: 0.0015, zoom: 0.005 }; // oltre: si prova una volta a correggere (0,005 = quasi 1 grado)
     const axes = pos.zoom == null ? ['x', 'y'] : ['x', 'y', 'zoom'];
-    const miss = (r) => axes.filter((k) => r[k] != null && Math.abs(r[k] - pos[k]) > tol[k]);
+    const miss = (r, lim = tol) => axes.filter((k) => r[k] != null && Math.abs(r[k] - pos[k]) > lim[k]);
     const deadline = Date.now() + (tm.confirmMs || 12000);
     let prev = null;
     let resent = 0;
@@ -583,10 +621,10 @@ class OnvifCamera extends EventEmitter {
       const still = prev && axes.every((k) => r[k] == null || Math.abs(r[k] - prev[k]) <= tol[k] / 4);
       prev = r;
       const m = miss(r);
-      if (still && !m.length) break;
+      if (still && !miss(r, fine).length) break;
       if (Date.now() > deadline) break;
-      if (still && m.length && Date.now() - sentAt > (tm.startGraceMs || 700)) {
-        if (resent >= 2) break;
+      if (still && Date.now() - sentAt > (tm.startGraceMs || 700)) {
+        if (resent >= (m.length ? 2 : 1)) break;
         resent += 1;
         // eslint-disable-next-line no-await-in-loop
         await send();
@@ -595,6 +633,15 @@ class OnvifCamera extends EventEmitter {
       }
     }
     const AX = { x: 'pan', y: 'tilt', zoom: 'zoom' };
+    // posizione identica a prima di partire dopo tre comandi: la camera non accetta i movimenti assoluti
+    // o non dice dove si trova. In tutti e due i casi servono le sue memorie interne
+    const far = start && axes.some((k) => start[k] != null && Math.abs(start[k] - pos[k]) > tol[k] * 4);
+    const frozen = !!(r && far && axes.every((k) => r[k] === start[k]));
+    if (frozen) {
+      this.posStatic = true;
+      return { verified: false, misses: [], frozen: true };
+    }
+    if (far) this.posStatic = false;
     const misses = r ? miss(r).map((k) => ({ axis: AX[k], off: Math.round((r[k] - pos[k]) * 1000) / 1000 })) : [];
     this.emit('trace', 'i', t('onvif.recallDone', { detail: misses.length ? misses.map((x) => `${x.axis} ${x.off}`).join(', ') : 'ok' }));
     this.emit('trace', 'i', t('trace.savedRead', {
@@ -604,15 +651,43 @@ class OnvifCamera extends EventEmitter {
     return { verified: true, misses };
   }
 
+  // Memorie della camera. Lo standard vuole che il token lo scelga la camera: molte rifiutano un token
+  // inventato da noi. Si cerca la memoria per nome e, se non c'è, la si crea lasciando scegliere il token.
+  async _slotToken(n) {
+    const name = `PTZPanel-${n}`;
+    if (this.slotTokens.has(name)) return this.slotTokens.get(name);
+    const r = await this.c.ptz(`<tptz:GetPresets>${this.c.pt()}</tptz:GetPresets>`);
+    const p = sections(r, 'Preset').find((x) => (section(x.body, 'Name') || '').trim() === name);
+    const tok = p ? attr(p.attrs, 'token') : null;
+    if (tok) this.slotTokens.set(name, tok);
+    return tok;
+  }
+
   async saveSlot(n) {
     await this._waitIdle();
-    await this.c.ptz(`<tptz:SetPreset>${this.c.pt()}<tptz:PresetName>PTZPanel-${n}</tptz:PresetName><tptz:PresetToken>${n}</tptz:PresetToken></tptz:SetPreset>`);
+    const name = `PTZPanel-${n}`;
+    const set = (tok) => this.c.ptz(`<tptz:SetPreset>${this.c.pt()}<tptz:PresetName>${name}</tptz:PresetName>${tok ? `<tptz:PresetToken>${xmlEsc(tok)}</tptz:PresetToken>` : ''}</tptz:SetPreset>`);
+    let tok = null;
+    try { tok = await this._slotToken(n); } catch (e) { if (e.auth || !e.status) throw e; }
+    let r;
+    try {
+      r = await set(tok);
+    } catch (e) {
+      if (e.auth || !e.status) throw e;
+      r = await set(String(n)); // camere che invece vogliono il numero della memoria
+      this.slotTokens.set(name, String(n));
+    }
+    const got = (section(r, 'PresetToken') || '').trim();
+    if (got) this.slotTokens.set(name, got);
   }
 
   async recallSlot(n, cancelled = null) {
+    this.gen += 1;
     await this._waitIdle();
+    let tok = null;
+    try { tok = await this._slotToken(n); } catch (e) { if (e.auth || !e.status) throw e; }
     if (cancelled && cancelled()) throw cancelledError();
-    await this.c.ptz(`<tptz:GotoPreset>${this.c.pt()}<tptz:PresetToken>${n}</tptz:PresetToken></tptz:GotoPreset>`);
+    await this.c.ptz(`<tptz:GotoPreset>${this.c.pt()}<tptz:PresetToken>${xmlEsc(tok || String(n))}</tptz:PresetToken></tptz:GotoPreset>`);
   }
 }
 

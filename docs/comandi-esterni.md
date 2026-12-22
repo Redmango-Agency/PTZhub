@@ -24,7 +24,7 @@ Gli indirizzi contengono la chiave dell'account (`k=…`). «Nuova chiave» la c
 
 ## Tastiere macro
 
-In **Funzioni e tasti…** premi **Assegna** accanto alla funzione e poi la combinazione da usare. Serve Ctrl o Alt (es. `Ctrl+Alt+Maiusc+A`), oppure un tasto F13–F24 da solo. Poi programma la tastiera macro perché invii quella combinazione. I tasti funzionano anche quando PTZ Hub non è in primo piano.
+In **Funzioni e tasti…** premi **Assegna** accanto alla funzione e poi la combinazione da usare. Per funzionare con altri programmi in primo piano serve Ctrl o Alt (es. `Ctrl+Alt+Maiusc+A`), oppure un tasto F13–F24 da solo; F1–F12 e tastierino numerico anche da soli se accendi «F1–F12 e tastierino anche fuori da PTZ Hub». Gli altri tasti singoli funzionano con PTZ Hub in primo piano. Poi programma la tastiera macro perché invii quella combinazione. I tasti funzionano anche quando PTZ Hub non è in primo piano.
 
 ## Elenco indirizzi
 

@@ -196,6 +196,15 @@ async function runMain(win, js, waitFor, result) {
   await sleep(200);
   await js("window.ptz.cmd('zoom', 0)");
   await sleep(300);
+  // tasto scelto nell'editor di un'inquadratura nuova: si salva insieme a lei
+  await js("document.querySelector('#edKeys .b-assign').click()");
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', {key:' ', code:'Space', bubbles:true}))");
+  result.editorKeyRefused = await js("!!document.querySelector('#edKeys .capturing') && !document.querySelector('#edKeys .kc-text')");
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', {key:'k', code:'KeyK', bubbles:true}))");
+  await sleep(200);
+  result.editorKey = await js("document.querySelector('#edKeys .kc-text')?.textContent");
+  await shot(win, '03b-editor-tasto');
+  result.overflowEditorKeys = await js(OVERFLOW);
   await js("document.querySelector('#edName').value='Relatore'; document.querySelector('#edSave').click()");
   await sleep(1200);
 
@@ -233,6 +242,12 @@ async function runMain(win, js, waitFor, result) {
   result.activeBadge = await js("document.querySelector('#activeBadge').textContent");
   await js("document.querySelector('#presetGrid').scrollTop = 0");
   await shot(win, '06-inquadrature');
+
+  // il tasto scelto richiama la sua inquadratura; la miniatura lo mostra
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', {key:'k', code:'KeyK'}))");
+  await sleep(2500);
+  result.activeAfterOwnKey = await js("document.querySelector('.preset.active .name')?.textContent");
+  result.keyOnCard = await js("document.querySelector('.preset .p-key')?.textContent");
 
   // con uno slider selezionato i tasti funzionano ancora
   await js("document.querySelectorAll('.preset')[1].click()");
@@ -340,11 +355,16 @@ async function runMain(win, js, waitFor, result) {
   await shot(win, '15-funzioni-e-tasti');
   await js("document.querySelector('.cmd-row .b-assign').click()");
   await sleep(250);
-  result.captureChip = await js("document.querySelector('.cmd-row .key-chip').textContent");
+  result.captureChip = await js("document.querySelector('.cmd-row .key-chip.capturing').textContent");
   await shot(win, '15b-funzioni-cattura');
   await js("window.dispatchEvent(new KeyboardEvent('keydown', {key:'q', code:'KeyQ', ctrlKey:true, altKey:true, bubbles:true}))");
   await sleep(900);
-  result.assignedKey = await js("document.querySelector('.cmd-row .key-chip').textContent");
+  result.assignedKey = await js("document.querySelector('.cmd-row .kc-text').textContent");
+  // secondo tasto, singolo: vale con PTZ Hub in primo piano
+  await js("document.querySelector('.cmd-row .b-assign').click()");
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', {key:'g', code:'KeyG', bubbles:true}))");
+  await sleep(700);
+  result.assignedKeys = await js("[...document.querySelectorAll('.cmd-row')][0].querySelectorAll('.key-chip.set').length");
   await js("document.querySelector('#cmdFilter button[data-v=\"keyed\"]').click()");
   await sleep(200);
   result.keyedRows = await js("document.querySelectorAll('#cmdTable .cmd-row').length");

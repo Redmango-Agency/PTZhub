@@ -61,6 +61,8 @@ class Hub extends EventEmitter {
     this.gen = 0;
     this.targetId = null; // inquadratura verso cui la camera sta andando
     this.calibrating = false;
+    this.running = null; // richiamo in corso: { id, pos, promise }
+    this.departed = false; // dopo l'ultima inquadratura attiva la camera è stata mossa da qui
   }
 
   speeds() { return MOTION.resolveSpeeds(this.store.settings); }
@@ -103,6 +105,7 @@ class Hub extends EventEmitter {
 
   setActive(id) {
     this.activeId = id;
+    this.departed = false;
     this.emit('active', id);
     this.changed();
   }
@@ -119,10 +122,12 @@ class Hub extends EventEmitter {
     if (opts && opts.remote && this.editing) throw new Error(t('api.editing'));
   }
 
-  _supersede() {
+  // moves: false per STOP e letture, che non spostano la camera
+  _supersede(moves = true) {
     const had = this.targetId;
     this.gen += 1;
     this.targetId = null;
+    if (moves) this.departed = true;
     if (had) this.changed(); // chi guarda lo stato (Stream Deck, OBS) vede che non sta più arrivando
   }
 
@@ -136,9 +141,20 @@ class Hub extends EventEmitter {
   // Ritorna l'inquadratura richiamata, oppure null se nel frattempo è arrivato STOP,
   // Home, un comando manuale o un altro richiamo (in quel caso non è un errore).
   // force: il richiamo fatto dall'editor stesso, che passa anche durante la modifica.
-  async recall(p, speed, { force = false } = {}) {
-    if (!p) throw new Error(t('api.noPreset'));
-    if (this.editing && !force) throw new Error(t('api.editing'));
+  recall(p, speed, { force = false } = {}) {
+    if (!p) return Promise.reject(new Error(t('api.noPreset')));
+    if (this.editing && !force) return Promise.reject(new Error(t('api.editing')));
+    // stesso tasto premuto due volte (o tenuto): la camera ci sta già andando. Ripartire da capo
+    // manderebbe comandi doppi a metà strada, che molte camere scartano o eseguono a scatti
+    const run = this.running;
+    if (run && this.targetId === p.id && run.id === p.id && run.pos === p.pos) return run.promise;
+    const cur = { id: p.id, pos: p.pos };
+    cur.promise = this._recall(p, speed).finally(() => { if (this.running === cur) this.running = null; });
+    this.running = cur;
+    return cur.promise;
+  }
+
+  async _recall(p, speed) {
     const cam = this.camera();
     this._cancelManual(cam);
     this.gen += 1;
@@ -154,7 +170,9 @@ class Hub extends EventEmitter {
         const miss = missingAxes(p.pos, cam);
         if (miss.length) this.emit('warn', t('recall.partial', { name: p.name || '', axes: miss.map((a) => t(`axis.${a}`)).join(', ') }));
         // richiamare l'inquadratura già attiva = «rimettila lì» (per esempio dopo il telecomando)
-        const reRecall = this.activeId === p.id;
+        // (non se nel frattempo l'ha spostata PTZ Hub: allora sa dov'è e non serve nessuna spinta)
+        const reRecall = this.activeId === p.id && !this.departed;
+        this.departed = true;
         res = await cam.gotoPosition(reRecall ? { ...p.pos, reRecall } : p.pos, sp, cancelled);
       }
       else if (p.slot != null) await cam.recallSlot(p.slot, cancelled);
@@ -172,6 +190,7 @@ class Hub extends EventEmitter {
     this.targetId = null;
     this.setActive(p.id);
     // la camera si è fermata ma non sul punto salvato: avviso con asse e scarto, mai in silenzio
+    if (res && res.frozen) this.emit('warn', t('recall.frozen', { name: p.name || '' }));
     if (res && Array.isArray(res.misses) && res.misses.length) {
       this.emit('warn', t('recall.missed', { name: p.name || '', detail: Hub.missText(res.misses) }));
     }
@@ -182,12 +201,43 @@ class Hub extends EventEmitter {
   async readPosition() {
     const cam = this.camera();
     this._cancelManual(cam);
+    this._supersede(false); // un richiamo ancora in corso non deve rimandare la camera mentre si legge
     cam.stopAll();
     await sleep(250); // la testa si ferma prima della lettura
-    const pos = await cam.getPosition();
+    let pos;
+    for (let i = 0; ; i += 1) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        pos = await cam.getPosition();
+        break;
+      } catch (e) {
+        // una risposta persa non deve far fallire il salvataggio
+        if (cam.kind === 'usb' || e.code === 'NOPOS' || e.code === 'NOTSTILL' || e.auth) throw e;
+        if (i >= 2) {
+          // la camera risponde ma non dice dove si trova: si useranno le sue memorie interne
+          // eslint-disable-next-line no-await-in-loop
+          const up = cam.kind === 'visca' ? await cam.alive() : !!e.status;
+          if (up) e.code = 'NOPOS';
+          throw e;
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(250);
+      }
+    }
+    if (pos && pos.unsure) { delete pos.unsure; this.emit('warn', t('save.unsure')); }
     const miss = missingAxes(pos, cam);
     if (miss.length) throw new Error(t('save.partial', { axes: miss.map((a) => t(`axis.${a}`)).join(', ') }));
     return pos;
+  }
+
+  // memoria interna della camera: anche qui a testa ferma
+  async saveSlot(n) {
+    const cam = this.camera();
+    this._cancelManual(cam);
+    this._supersede(false);
+    cam.stopAll();
+    await sleep(300);
+    return cam.saveSlot(n);
   }
 
   // ---- taratura ----------------------------------------------------------------
@@ -227,10 +277,10 @@ class Hub extends EventEmitter {
 
   // passo buono trovato dal clic delle frecce: si ricorda nel profilo della camera
   learn(l) {
-    if (!l || !l.step) return;
+    if (!l || (!l.step && !l.recall)) return;
     const key = MOTION.camKey(this.store.settings.camera);
     const cur = (this.store.settings.camProfiles || {})[key] || { v: 1, family: MOTION.family(this.store.settings.camera.protocol) };
-    const next = MOTION.cleanProfile({ ...cur, step: { ...(cur.step || {}), ...l.step } });
+    const next = MOTION.cleanProfile({ ...cur, step: { ...(cur.step || {}), ...(l.step || {}) }, ...(l.recall ? { recall: { ...(cur.recall || {}), ...l.recall } } : {}) });
     if (!next) return;
     // senza taratura il profilo contiene solo il passo: le velocità restano quelle prudenti
     if (!cur.speeds) next.speeds = {};
@@ -272,7 +322,7 @@ class Hub extends EventEmitter {
   }
 
   stop() {
-    this._supersede();
+    this._supersede(false);
     clearTimeout(this.pulseTimer);
     clearTimeout(this.zoomTimer);
     clearTimeout(this.moveWatchdog);
@@ -414,7 +464,8 @@ class Hub extends EventEmitter {
     this._guardRemote(opts);
     this.emit('manual');
     const cam = this.camera();
-    const sp = clamp(speed != null ? speed : this.store.settings.moveSpeed, 0.05, 1);
+    // senza una velocità indicata: Lento o Veloce come in Regia (prima era fissa al 60%, uno strattone)
+    const sp = speed != null ? clamp(speed, 0.05, 1) : this.speeds().move[this.store.settings.moveFast ? 'fast' : 'slow'];
     this._supersede(); // un comando manuale prende il posto di un richiamo in corso
     clearTimeout(this.pulseTimer);
     this.pulseOn = true;
@@ -430,7 +481,7 @@ class Hub extends EventEmitter {
     this._guardRemote(opts);
     this.emit('manual');
     const cam = this.camera();
-    const sp = clamp(speed != null ? speed : this.store.settings.moveSpeed, 0.05, 1);
+    const sp = speed != null ? clamp(speed, 0.05, 1) : this.speeds().zoom[this.store.settings.zoomFast ? 'fast' : 'slow'];
     this._supersede();
     clearTimeout(this.zoomTimer);
     this.zoomPulseOn = true;

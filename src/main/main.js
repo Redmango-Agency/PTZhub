@@ -17,6 +17,7 @@ const probe = require('./probe');
 const { Hub } = require('./hub');
 const { CmdLog } = require('./cmdlog');
 const MOTION = require('../shared/motion');
+const KEYS = require('../shared/keys');
 const { ControlServer } = require('./control');
 const { DevMode, lanAddresses } = require('./devmode');
 const I18N = require('../shared/i18n');
@@ -122,7 +123,8 @@ const cmdlog = new CmdLog();
 // letti al momento, così una regolazione o una taratura valgono subito senza ricollegare la camera
 const camProfile = () => MOTION.profileFor(store.settings);
 const camSpeeds = () => MOTION.resolveSpeeds(store.settings);
-const camApproach = () => ({ on: store.settings.recallApproach !== 'off' });
+const camApproach = () => ({ on: { on: true, off: false }[store.settings.recallApproach] ?? 'auto' });
+const camTogether = () => store.settings.recallTogether || 'auto';
 
 function createCamera(cfg) {
   if (cfg.protocol === 'usb') {
@@ -144,13 +146,14 @@ function createCamera(cfg) {
       profile: camProfile(),
       getSpeeds: camSpeeds,
       getApproach: camApproach,
+      getTogether: camTogether,
       link: exe ? new UvcNativeLink({ exe }) : new UvcLink(),
     });
   }
   if (!cfg.host) return null;
   const port = Number(cfg.port) || DEFAULT_PORTS[cfg.protocol] || 1259;
   const common = {
-    host: cfg.host.trim(), port, invertPan: !!cfg.invertPan, invertTilt: !!cfg.invertTilt, profile: camProfile(), getSpeeds: camSpeeds, getApproach: camApproach,
+    host: cfg.host.trim(), port, invertPan: !!cfg.invertPan, invertTilt: !!cfg.invertTilt, profile: camProfile(), getSpeeds: camSpeeds, getApproach: camApproach, getTogether: camTogether,
   };
   switch (cfg.protocol) {
     case 'onvif':
@@ -239,8 +242,11 @@ function applyGlobalHotkeys() {
   };
   // tasti assegnati dall'utente alle singole funzioni (tastiere macro, Stream Deck in modalità tasto)
   const valid = new Set(hub.actionIds());
-  for (const [action, acc] of Object.entries(store.settings.shortcuts || {})) {
-    if (valid.has(action)) reg(acc, () => runSafe(() => hub.run(action)));
+  // (i tasti singoli non si registrano: li gestisce la finestra di PTZ Hub quando è in primo piano)
+  for (const action of valid) {
+    for (const acc of KEYS.list(store.settings.shortcuts, action)) {
+      if (KEYS.isGlobal(acc, store.settings.globalPlainKeys)) reg(acc, () => runSafe(() => hub.run(action)));
+    }
   }
   if (store.settings.globalHotkeys) {
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].forEach((k, i) => {
@@ -815,6 +821,13 @@ function registerIpc() {
     const p = await hub.recallId(id, speed, { force });
     return p ? { id: p.id } : { id: null, superseded: true };
   });
+  // tasti assegnati, premuti con PTZ Hub in primo piano (finestra principale o vista Laterale)
+  ipcMain.on('hub:run', (_e, action) => runSafe(() => hub.run(String(action), { remote: false })));
+  // mentre si sceglie una combinazione i tasti globali sono sospesi (solo dalla finestra principale)
+  ipcMain.on('keys:suspend', (e, on) => {
+    if (!fromMain(e)) return;
+    if (on) globalShortcut.unregisterAll(); else applyGlobalHotkeys();
+  });
   ipcMain.on('ui:editing', (e, on) => { if (fromMain(e)) hub.setEditing(!!on); });
   // inquadratura appena salvata: la camera è lì, tutti (OBS, successiva/precedente) lo sanno
   ipcMain.on('cam:setActive', (_e, id) => {
@@ -889,6 +902,8 @@ function registerIpc() {
       return pos;
     } catch (e) {
       cmdlog.add('!', `salvataggio: ${e.message}`);
+      // la camera risponde ma non dice dove si trova: l'interfaccia usa le sue memorie interne
+      if (e.code === 'NOPOS') return { unsupported: true, error: e.message };
       throw e;
     }
   });
@@ -931,7 +946,7 @@ function registerIpc() {
     if (fromMain(e) && m && typeof m === 'object') hub.centerLearn(m);
     return true;
   });
-  ipcMain.handle('cam:saveSlot', (_e, n) => requireCamera().saveSlot(n));
+  ipcMain.handle('cam:saveSlot', (_e, n) => { requireCamera(); return hub.saveSlot(n); });
   ipcMain.handle('cam:recallSlot', (_e, n) => requireCamera().recallSlot(n));
 
   // verifica di una camera USB su Windows senza aprire il video (OBS o Zoom possono averla aperta)

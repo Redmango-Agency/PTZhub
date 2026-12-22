@@ -81,7 +81,7 @@ function tmpStore(camera) {
     assert.strictEqual(sm.tiltSlow, 4, JSON.stringify(r.report.tilt.map((x) => [x.v, x.delta, x.regular, x.samples.join(" ")])));
     assert.ok(sm.panFast > sm.panSlow + 1, `Veloce ${sm.panFast}`);
     assert.ok(sm.zoomSlow >= 1, `zoom Lento ${sm.zoomSlow} (0 non parte)`);
-    assert.strictEqual(r.profile.recall.order, 'auto', 'zoom durante il movimento scartato: un gruppo alla volta');
+    assert.strictEqual(r.profile.recall.order, 'seq', 'zoom durante il movimento scartato: un gruppo alla volta');
     assert.strictEqual(r.profile.step.pan, 4, `passo minimo oltre la zona morta: ${JSON.stringify(r.report.step)}`);
     assert.strictEqual(r.profile.completions, 'none');
     assert.ok(r.profile.tol.pan >= 2 && r.profile.tol.pan <= 4, `precisione ${JSON.stringify(r.profile.tol)}`);
