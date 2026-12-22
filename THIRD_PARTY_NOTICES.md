@@ -20,6 +20,11 @@ The application runs on **Electron** (MIT License) which includes **Chromium**
 and other components. Their licenses are included in the installed app as
 `LICENSE.electron.txt` and `LICENSES.chromium.html`.
 
+## Serial port
+
+VISCA over RS-232 uses **node-serialport** (`serialport` and `@serialport/*`, MIT License,
+© Christopher Williams and contributors, https://github.com/serialport/node-serialport).
+
 ## USB helper for Windows
 
 `resources/uvc/ptzhub-uvc.exe` (source in `native/uvc-win/`, MIT License like the rest of PTZ Hub) is

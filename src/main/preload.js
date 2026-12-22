@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('ptz', {
   cmdLogClear: () => ipcRenderer.invoke('diag:clear'),
 
   discover: () => ipcRenderer.invoke('detect:discover'),
+  serialList: () => ipcRenderer.invoke('serial:list'),
+  serialProbe: (port) => ipcRenderer.invoke('serial:probe', port),
   uvcProbe: (label) => ipcRenderer.invoke('uvc:probe', label),
   detectProtocols: (opts) => ipcRenderer.invoke('detect:protocols', opts),
   detectRtsp: (opts) => ipcRenderer.invoke('detect:rtsp', opts),

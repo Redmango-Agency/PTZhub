@@ -54,6 +54,7 @@
   function camKey(cam) {
     const c = cam || {};
     if (c.protocol === 'usb') return `usb|${c.usbLabel || c.usbDeviceId || ''}`.slice(0, 160);
+    if (c.protocol === 'visca-serial') return `visca-serial|${c.serialPath || ''}`.slice(0, 160);
     return `${c.protocol || ''}|${c.host || ''}:${c.port || ''}`.slice(0, 160);
   }
 

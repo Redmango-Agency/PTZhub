@@ -245,6 +245,7 @@ function createFakeCamera({ udpPort = 11259, tcpPort = 15678, sonyPort = 15381, 
     state: st,
     // testa economica: porta la camera in un punto (come il telecomando) e legge dove guarda davvero
     place(p) { if (ch) { Object.assign(m, { drive: { pan: 0, tilt: 0 }, abs: null, zDrive: 0, zAbs: null }); for (const k of ['pan', 'tilt', 'zoom']) if (p[k] != null) m[k] = p[k]; if (p.dir) m.dir = { ...m.dir, ...p.dir }; tick(); } },
+    handle: (m) => handle(m).map((r) => Buffer.from(r)), // un messaggio, senza rete (seriale finta)
     motor: () => ({ pan: m.pan, tilt: m.tilt, zoom: m.zoom }),
     close() { clearInterval(ticker); udp.close(); sony.close(); tcp.close(); },
   };

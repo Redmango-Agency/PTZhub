@@ -12,7 +12,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 const DEFAULT_PORTS = { 'visca-udp': 1259, 'visca-tcp': 5678, 'visca-sony': 52381, onvif: 80 };
 const PROTOCOL_DESC = {
-  'visca-udp': 'VISCA over IP, UDP', 'visca-tcp': 'VISCA over IP, TCP', 'visca-sony': 'Sony VISCA over IP', onvif: 'ONVIF', usb: 'USB (UVC)',
+  'visca-udp': 'VISCA over IP, UDP', 'visca-tcp': 'VISCA over IP, TCP', 'visca-sony': 'Sony VISCA over IP', 'visca-serial': 'VISCA via RS232', onvif: 'ONVIF', usb: 'USB (UVC)',
 };
 
 let settings = null;
@@ -163,6 +163,7 @@ function renderOfflineText() {
   if (camState.code === 'noptz') k = ['off.noPtzTitle', 'off.noPtzText'];
   else if (camState.code === 'busy') k = ['off.busyTitle', 'off.busyText'];
   else if (settings.camera.protocol === 'usb') k = ['off.usbTitle', 'off.usbText'];
+  else if (settings.camera.protocol === 'visca-serial') k = ['off.title', 'off.serialText'];
   $('#offTitle').textContent = t(k[0]);
   $('#offText').textContent = t(k[1]);
 }
@@ -1566,6 +1567,10 @@ function fillSettingsForm() {
   renderVideoBadge();
   if (p.source === 'usb') listUsbDevices(p.usbDeviceId);
   if (c.protocol === 'usb') listUvcDevices(c.usbDeviceId, c.usbLabel).then(() => checkUvc());
+  $('#sSerialPort').innerHTML = '';
+  $('#sSerialBaud').value = String(c.serialBaud || 9600);
+  setLine($('#serialIcon'), $('#serialText'), '', t('s.serialHint'));
+  if (c.protocol === 'visca-serial') listSerial(c.serialPath);
 }
 
 // ---------------------------------------------------------------------------
@@ -1658,7 +1663,7 @@ async function startCalib() {
   if (calibRunning) return;
   const f = formCamera();
   const c = settings.camera;
-  const same = f.protocol === c.protocol && (f.protocol === 'usb' ? (f.usbLabel || f.usbDeviceId) === (c.usbLabel || c.usbDeviceId) : f.host === c.host && Number(f.port) === Number(c.port));
+  const same = f.protocol === c.protocol && (f.protocol === 'usb' ? (f.usbLabel || f.usbDeviceId) === (c.usbLabel || c.usbDeviceId) : f.protocol === 'visca-serial' ? f.serialPath === c.serialPath : f.host === c.host && Number(f.port) === Number(c.port));
   if (!same) { toast(t('cal.saveFirst'), 'warn', 6000); return; }
   if (camState.state !== 'connected') { toast(t('cal.notConnected'), 'err', 6000); return; }
   const ok = await confirmDlg({
@@ -1742,6 +1747,7 @@ function updateFormVisibility() {
   // camera USB: niente IP, porta e accesso; le inquadrature si salvano nel programma
   const usb = $('#sProtocol').value === 'usb';
   $('#sCamPanel').classList.toggle('usb-mode', usb);
+  $('#sCamPanel').classList.toggle('serial-mode', $('#sProtocol').value === 'visca-serial');
   $('#sModeSlot').disabled = usb;
 }
 
@@ -1756,6 +1762,7 @@ $$('input[name="presetMode"]').forEach((r) => r.addEventListener('change', () =>
 $('#sProtocol').addEventListener('change', () => {
   const v = $('#sProtocol').value;
   if (DEFAULT_PORTS[v]) $('#sPort').value = DEFAULT_PORTS[v];
+  if (v === 'visca-serial') listSerial(settings.camera.serialPath);
   if (v === 'usb') {
     if ($('#sModeSlot').checked) {
       $('#sModeApp').checked = true;
@@ -1890,6 +1897,39 @@ async function checkUvc() {
 $('#sUvcDevice').addEventListener('change', () => checkUvc());
 $('#btnUvcCheck').addEventListener('click', () => checkUvc());
 
+// ---- VISCA via RS232: porte e verifica
+
+async function listSerial(selected) {
+  const sel = $('#sSerialPort');
+  let list = [];
+  try { list = await ptz.serialList(); } catch (e) { setLine($('#serialIcon'), $('#serialText'), 'bad', errMsg(e)); }
+  // la porta salvata resta in elenco anche con l'adattatore staccato
+  if (selected && !list.some((p) => p.path === selected)) list.unshift({ path: selected, label: t('s.uvcMissing', { name: selected }) });
+  sel.innerHTML = list.map((p) => `<option value="${esc(p.path)}">${esc(p.label)}</option>`).join('')
+    || `<option value="">${esc(t('serial.none'))}</option>`;
+  if (selected) sel.value = selected;
+}
+$('#btnSerialList').addEventListener('click', () => listSerial($('#sSerialPort').value));
+$('#btnSerialCheck').addEventListener('click', async () => {
+  const btn = $('#btnSerialCheck');
+  const line = (k, txt) => setLine($('#serialIcon'), $('#serialText'), k, txt);
+  if (!$('#sSerialPort').value) { line('bad', t('serial.none')); return; }
+  btn.disabled = true;
+  line('busy', t('s.serialChecking'));
+  try {
+    const r = await ptz.serialProbe($('#sSerialPort').value);
+    if (r.ok) {
+      $('#sSerialBaud').value = String(r.baud);
+      $('#sAddress').value = r.address;
+      line(r.position ? 'ok' : 'warn', t(r.position ? 's.serialFound' : 's.serialFoundNoPos', { baud: r.baud, address: r.address }));
+    } else line('bad', t('s.serialNotFound'));
+  } catch (e) {
+    line('bad', capFirst(errMsg(e)));
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 function formCamera() {
   const host = $('#sHost').value.trim();
   const protocol = $('#sProtocol').value;
@@ -1899,14 +1939,16 @@ function formCamera() {
   const usbDeviceId = opt ? opt.value : (settings.camera.usbDeviceId || '');
   const usbLabel = opt ? (opt.dataset.label || '') : (settings.camera.usbLabel || '');
   let name = '';
+  const serialMode = protocol === 'visca-serial';
   if (usb) name = usbLabel;
+  else if (serialMode) name = '';
   else if (discoveredNames.has(host)) name = discoveredNames.get(host);
   else if (host === settings.camera.host && settings.camera.protocol !== 'usb') name = settings.camera.name || '';
   return {
     host,
     name,
     protocol,
-    port: usb ? (Number(settings.camera.port) || 1259) : (Number($('#sPort').value) || DEFAULT_PORTS[protocol]),
+    port: usb || serialMode ? (Number(settings.camera.port) || 1259) : (Number($('#sPort').value) || DEFAULT_PORTS[protocol]),
     address: clamp(Number($('#sAddress').value) || 1, 1, 7),
     user: $('#sUser').value.trim(),
     pass: $('#sPass').value,
@@ -1915,6 +1957,9 @@ function formCamera() {
     usbSmooth: $('#sUsbSmooth').checked,
     usbDeviceId,
     usbLabel,
+    // elenco non ancora letto = la porta salvata
+    serialPath: serialMode && $('#sSerialPort').options.length ? $('#sSerialPort').value : (settings.camera.serialPath || ''),
+    serialBaud: Number($('#sSerialBaud').value) || 9600,
   };
 }
 
@@ -3011,6 +3056,14 @@ async function wzSelectUsb(deviceId) {
   $('#wzUse').disabled = !wz.usb.ok;
 }
 
+// RS232: si sceglie la porta nelle Impostazioni, già sul protocollo giusto
+$('#wzSerialBtn').addEventListener('click', () => {
+  wz.token += 1;
+  closeWizard();
+  openSettings('camera');
+  $('#sProtocol').value = 'visca-serial';
+  $('#sProtocol').dispatchEvent(new Event('change'));
+});
 $('#wzUsbBtn').addEventListener('click', () => wzShowUsb(!wz.usbOpen));
 $('#wzUsbDevices').addEventListener('click', (e) => {
   const el = e.target.closest('.device');
@@ -3160,7 +3213,7 @@ function renderWzReady() {
   const c = settings.camera;
   const src = settings.preview.source;
   const name = c.name ? `<b>${esc(c.name)}</b> · ` : '';
-  const where = c.protocol === 'usb' ? '' : `${esc(c.host)} · `; // camera USB: niente indirizzo IP
+  const where = c.protocol === 'usb' || c.protocol === 'visca-serial' ? '' : `${esc(c.host)} · `; // camera USB: niente indirizzo IP
   const lines = [
     `${t('w.sumCamera')} ${name}${where}${esc(PROTOCOL_DESC[c.protocol] || c.protocol)}`,
     esc(src === 'rtsp' ? t('w.sumRtsp') : src === 'usb' ? t('w.sumUsb') : t('w.sumNone')),

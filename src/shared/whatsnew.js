@@ -38,8 +38,8 @@
           en: 'USB cameras: no more small up-and-down move when recalling a preset after using the zoom.',
         },
         {
-          it: 'Premere due volte la stessa inquadratura non fa più ripartire il movimento da capo.',
-          en: 'Pressing the same preset twice no longer restarts the movement.',
+          it: 'Nuovo comando via cavo RS232, per le camere senza presa di rete: scegli «VISCA — cavo RS232» in Impostazioni › Telecamera e premi «Trova la camera».',
+          en: 'New control over an RS232 cable, for cameras without a network socket: choose “VISCA — RS232 cable” in Settings › Camera and press “Find the camera”.',
         },
         {
           it: 'I tasti «impulso» (su, giù, zoom…) di Stream Deck e tastiera seguono Lento e Veloce scelti in Regia: prima andavano sempre forte.',

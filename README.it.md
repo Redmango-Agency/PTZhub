@@ -50,6 +50,7 @@ Telecamere PTZ comandate via rete con protocolli standard, oppure dal cavo USB s
 | VISCA over IP (UDP) | 1259 | Tenveo, PTZOptics, AViPAS, BZBGear, Minrray e cloni |
 | VISCA over IP (TCP) | 5678 | come sopra |
 | Sony VISCA over IP | 52381 | Sony SRG/BRC e compatibili |
+| VISCA via RS232 | cavo seriale | camere con presa RS232 IN, con un adattatore USB–RS232 (nuovo nella 1.6.0) |
 | ONVIF PTZ | 80 / 8000 / 8080 | molte camere IP e PTZ |
 | USB (UVC) | cavo USB | webcam PTZ e camere che accettano pan, tilt e zoom via USB: funziona solo se la camera lo permette |
 

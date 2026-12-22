@@ -10,7 +10,7 @@ const DEFAULT_SETTINGS = {
   camera: {
     host: '',
     name: '', // nome letto dalla rete (ONVIF), solo per mostrarlo: vuoto = si usa il protocollo
-    protocol: 'visca-udp', // visca-udp | visca-tcp | visca-sony | onvif | usb (UVC, in prova)
+    protocol: 'visca-udp', // visca-udp | visca-tcp | visca-sony | visca-serial (RS232) | onvif | usb (UVC, in prova)
     port: 1259,
     address: 1,
     user: 'admin',
@@ -21,6 +21,9 @@ const DEFAULT_SETTINGS = {
     // camera comandata via USB: dispositivo scelto e nome, per ritrovarlo se cambia presa
     usbDeviceId: '',
     usbLabel: '',
+    // VISCA via RS232: porta (COM3, /dev/cu.usbserial-…) e velocità
+    serialPath: '',
+    serialBaud: 9600,
   },
   preview: {
     source: 'rtsp', // rtsp | usb | none

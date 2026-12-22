@@ -18,6 +18,7 @@ const { Hub } = require('./hub');
 const { CmdLog } = require('./cmdlog');
 const MOTION = require('../shared/motion');
 const KEYS = require('../shared/keys');
+const serial = require('./serial');
 const { ControlServer } = require('./control');
 const { DevMode, lanAddresses } = require('./devmode');
 const I18N = require('../shared/i18n');
@@ -150,6 +151,13 @@ function createCamera(cfg) {
       link: exe ? new UvcNativeLink({ exe }) : new UvcLink(),
     });
   }
+  if (cfg.protocol === 'visca-serial') {
+    // VISCA via RS232: stesso driver della rete, cambia solo il trasporto
+    if (!cfg.serialPath) return null;
+    return new ViscaCamera({
+      mode: 'serial', path: cfg.serialPath, baud: Number(cfg.serialBaud) || 9600, address: cfg.address, invertPan: !!cfg.invertPan, invertTilt: !!cfg.invertTilt, profile: camProfile(), getSpeeds: camSpeeds, getApproach: camApproach, getTogether: camTogether,
+    });
+  }
   if (!cfg.host) return null;
   const port = Number(cfg.port) || DEFAULT_PORTS[cfg.protocol] || 1259;
   const common = {
@@ -184,7 +192,7 @@ function startCamera() {
   camera.on('log', (m) => { cmdlog.add('!', m); sendMain('cam:log', m); });
   camera.on('trace', (dir, m) => cmdlog.add(dir, m));
   camera.on('learn', (l) => { if (hub) hub.learn(l); });
-  cmdlog.add('i', `camera: ${store.settings.camera.protocol} ${store.settings.camera.protocol === 'usb' ? (store.settings.camera.usbLabel || '') : `${store.settings.camera.host}:${store.settings.camera.port}`}`);
+  cmdlog.add('i', `camera: ${store.settings.camera.protocol} ${store.settings.camera.protocol === 'usb' ? (store.settings.camera.usbLabel || '') : store.settings.camera.protocol === 'visca-serial' ? `${store.settings.camera.serialPath} ${store.settings.camera.serialBaud}` : `${store.settings.camera.host}:${store.settings.camera.port}`}`);
   camera.connect().catch((e) => {
     camStatus = { state: 'error', detail: e.message };
     send('cam:status', camStatus);
@@ -948,6 +956,24 @@ function registerIpc() {
   });
   ipcMain.handle('cam:saveSlot', (_e, n) => { requireCamera(); return hub.saveSlot(n); });
   ipcMain.handle('cam:recallSlot', (_e, n) => requireCamera().recallSlot(n));
+
+  // porte seriali (VISCA via RS232). La verifica prova velocità e indirizzi senza muovere la camera; se la
+  // porta è quella già in uso si lascia un attimo e poi ci si ricollega
+  ipcMain.handle('serial:list', () => serial.listPorts());
+  ipcMain.handle('serial:probe', async (_e, p) => {
+    const port = String(p || '').slice(0, 200);
+    if (!port) throw new Error(t('serial.none'));
+    const c = store.settings.camera;
+    const mine = !!camera && c.protocol === 'visca-serial' && c.serialPath === port;
+    if (mine) {
+      const old = camera;
+      camera = null;
+      old.removeAllListeners();
+      await old.disconnect();
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    try { return await serial.probeSerial(port); } finally { if (mine) startCamera(); }
+  });
 
   // verifica di una camera USB su Windows senza aprire il video (OBS o Zoom possono averla aperta)
   ipcMain.handle('uvc:probe', async (_e, label) => {

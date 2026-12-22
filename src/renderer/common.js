@@ -10,13 +10,13 @@
   const presetNum = (i) => (i < 10 ? HOTKEYS[i] : String(i + 1));
 
   const PROTOCOL_LABEL = {
-    'visca-udp': 'VISCA UDP', 'visca-tcp': 'VISCA TCP', 'visca-sony': 'Sony VISCA', onvif: 'ONVIF', usb: 'USB (UVC)',
+    'visca-udp': 'VISCA UDP', 'visca-tcp': 'VISCA TCP', 'visca-sony': 'Sony VISCA', 'visca-serial': 'VISCA RS232', onvif: 'ONVIF', usb: 'USB (UVC)',
   };
 
   // camera configurata: indirizzo IP per la rete, dispositivo scelto per la USB
-  const camConfigured = (cam) => !!cam && (cam.protocol === 'usb' ? !!(cam.usbDeviceId || cam.usbLabel) : !!cam.host);
+  const camConfigured = (cam) => !!cam && (cam.protocol === 'usb' ? !!(cam.usbDeviceId || cam.usbLabel) : cam.protocol === 'visca-serial' ? !!cam.serialPath : !!cam.host);
   // dove si trova la camera, da mostrare accanto al nome: l'IP oppure «USB»
-  const camAddress = (cam) => (cam && cam.protocol === 'usb' ? 'USB' : (cam && cam.host) || '');
+  const camAddress = (cam) => (cam && cam.protocol === 'usb' ? 'USB' : cam && cam.protocol === 'visca-serial' ? String(cam.serialPath || '').replace('/dev/', '') : (cam && cam.host) || '');
 
   // Icone (SVG in linea, colore dal testo: currentColor)
   const S = (w, vb, body, extra = '') => `<svg width="${w}" height="${w}" viewBox="${vb}" aria-hidden="true" focusable="false"${extra}>${body}</svg>`;

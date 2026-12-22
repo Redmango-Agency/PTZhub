@@ -669,7 +669,7 @@ body.settings-open .tb-stop { display: inline-flex; }
 
 /* ---------------------------------------------------------------- camera USB (UVC, in prova) */
 /* Impostazioni › Telecamera: con «USB» si vedono solo le righe che servono */
-.s-panel.usb-mode .net-only, .s-panel:not(.usb-mode) .usb-cam-only, .s-panel.onvif-mode .no-onvif { display: none !important; }
+.s-panel.usb-mode .net-only, .s-panel.usb-mode .visca-only, .s-panel.serial-mode .net-only, .s-panel:not(.serial-mode) .serial-only, .s-panel:not(.usb-mode) .usb-cam-only, .s-panel.onvif-mode .no-onvif { display: none !important; }
 .tag.warn { background: var(--orange-soft); color: var(--orange-ink); }
 .wz-usb { display: flex; flex-direction: column; gap: 10px; }
 .wz-usb .note { margin: 0 2px; }

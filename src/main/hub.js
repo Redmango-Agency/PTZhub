@@ -87,7 +87,8 @@ class Hub extends EventEmitter {
     const list = this.presets();
     // camera USB: al posto dell'indirizzo IP si mostra «USB» (pannello OBS, Stream Deck)
     const usb = cam.protocol === 'usb';
-    const host = usb ? (cam.usbDeviceId || cam.usbLabel ? 'USB' : '') : (cam.host || '');
+    const host = usb ? (cam.usbDeviceId || cam.usbLabel ? 'USB' : '')
+      : cam.protocol === 'visca-serial' ? String(cam.serialPath || '').replace('/dev/', '') : (cam.host || '');
     return {
       camera: { ...this.getCamStatus(), host, name: cam.name || '', protocol: cam.protocol || '' },
       activeId: this.activeId,

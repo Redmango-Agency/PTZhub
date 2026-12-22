@@ -29,6 +29,8 @@ src/main/cmdlog.js     registro comandi in memoria (Impostazioni › Telecamera)
 src/main/devmode.js    modalità sviluppo (1.5.9): letture dalla rete sotto /api/dev/ (info, posizione senza fermare con readRaw() dei driver,
                        registro, impostazioni senza password, taratura, valori diretti USB); spenta di default (settings.api.dev)
 src/main/visca.js      VISCA over IP (UDP 1259, TCP 5678, Sony 52381)
+src/main/serial.js     porta seriale per VISCA via RS232 (pacchetto serialport): elenco, apertura, probeSerial (velocità e indirizzo);
+                       il trasporto è mode 'serial' in visca.js (stream = tcp o serial). Prove in test/serial.test.js
 src/main/onvif.js      ONVIF PTZ; accesso con più modi (AUTH_MODES: firma con ora camera/PC/locale, Digest HTTP) per le Dahua con l'orologio sbagliato, modo buono ricordato in settings.onvifAuth
 src/main/uvc.js        camera via cavo USB (UVC, provata su Windows con la Tenveo); uvc-link.js + src/renderer/uvc.* = finestra nascosta col MediaStreamTrack (Mac/Linux);
                        uvc-native.js + native/uvc-win/ptzhub-uvc.exe = Windows, comandi DirectShow senza aprire il video (OBS/Zoom tengono la camera)

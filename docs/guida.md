@@ -75,6 +75,16 @@ Puoi inserire o cambiare utente e password anche dopo: **Impostazioni › Teleca
   - la **Taratura** con queste camere dura pochi secondi: controlla se la camera dice dove si trova e misura lo zoom.
 - **Telecomando e PTZ Hub insieme**: PTZ Hub non sa quando muovi la camera col telecomando. Componi le inquadrature con le frecce di PTZ Hub (lo zoom va bene anche col telecomando) e salvale da lì. Se sposti la camera col telecomando, il richiamo di un'inquadratura la riporta sul punto salvato. Per rimetterla sull'inquadratura **già attiva** (quella evidenziata), richiamala di nuovo: prima fa un piccolissimo scatto, che serve a farle accettare il comando. Se l'avevi spostata molto, può fermarsi a un passo dal punto: richiamandola ancora arriva esatta. PTZ Hub si accorge del telecomando anche quando cambi lo zoom: in quel caso rimette la testa anche richiamando un'altra inquadratura. Una freccia di PTZ Hub, dopo il telecomando, riparte dall'ultima posizione che conosce PTZ Hub.
 
+## Telecamera collegata con il cavo RS232
+
+Per le telecamere senza presa di rete ma con la presa **RS232 IN** (o VISCA IN). Il movimento è molto più fine che dal cavo USB, che resta collegato per il video.
+
+1. Collega un adattatore USB–RS232 al PC e, con il cavo adatto, alla presa RS232 IN della telecamera. La forma della presa e i collegamenti sono nel manuale della telecamera.
+2. In Impostazioni › Telecamera scegli il protocollo **VISCA — cavo RS232** e la porta (su Windows COM3, COM4…).
+3. Premi **Trova la camera**: velocità e indirizzo si trovano da soli, la telecamera non si muove. Poi **Salva**.
+
+Nessuna risposta? Controlla che nel menu della telecamera il protocollo sia VISCA e che il cavo non abbia TX e RX scambiati.
+
 ## Il video si vede ma la telecamera non si muove
 
 - **La verifica dice «solo video» o «senza movimento»**: la telecamera risponde ma non ha comandi PTZ (è una telecamera fissa, oppure il comando è spento). Controlla nella sua pagina web che ONVIF o VISCA siano attivi.

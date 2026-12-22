@@ -4,12 +4,14 @@
 //   - 'udp'  : VISCA "raw" su UDP (tipicamente porta 1259)
 //   - 'tcp'  : VISCA "raw" su TCP (tipicamente porta 5678)
 //   - 'sony' : Sony VISCA over IP, UDP con header di 8 byte (porta 52381)
+//   - 'serial' : VISCA su RS232 (adattatore USB–RS232), stessi byte della versione TCP
 
 const dgram = require('dgram');
 const net = require('net');
 const { EventEmitter } = require('events');
 const { t } = require('../shared/i18n');
 const MOTION = require('../shared/motion');
+const serial = require('./serial');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -56,11 +58,16 @@ function cancelledError() {
 }
 
 class ViscaTransport extends EventEmitter {
-  constructor({ host, port, mode, address = 1 }) {
+  constructor({ host, port, mode, address = 1, path = '', baud = 9600, openSerial = serial.openPort }) {
     super();
     this.host = host;
     this.port = port;
-    this.mode = mode; // 'udp' | 'tcp' | 'sony'
+    this.mode = mode; // 'udp' | 'tcp' | 'sony' | 'serial'
+    this.stream = mode === 'tcp' || mode === 'serial'; // byte di seguito, con una connessione vera
+    this.path = path;
+    this.baud = baud;
+    this.openSerial = openSerial;
+    this.openFail = ''; // seriale: perché la porta non si apre (occupata, adattatore staccato…)
     this.address = clamp(address | 0, 1, 7);
     this.seq = 0;
     this.socket = null;
@@ -81,6 +88,7 @@ class ViscaTransport extends EventEmitter {
   open() {
     this.closed = false;
     if (this.mode === 'tcp') return this._openTcp();
+    if (this.mode === 'serial') return this._openSerial();
     return this._openUdp();
   }
 
@@ -141,6 +149,47 @@ class ViscaTransport extends EventEmitter {
     });
   }
 
+  async _openSerial() {
+    const retry = () => {
+      clearTimeout(this.reconnectTimer);
+      if (!this.closed) this.reconnectTimer = setTimeout(() => { if (!this.closed) this._openSerial(); }, 2000);
+    };
+    let port;
+    try {
+      port = await this.openSerial(this.path, this.baud);
+    } catch (e) {
+      this.openFail = e.message; // si vede nello stato della camera: niente avviso a ogni tentativo
+      retry();
+      return;
+    }
+    if (this.closed) { port.close(() => {}); return; }
+    this.openFail = '';
+    this.socket = port;
+    this.tcpBuffer = Buffer.alloc(0);
+    port.on('data', (d) => {
+      this.tcpBuffer = Buffer.concat([this.tcpBuffer, d]);
+      const { messages, rest } = splitMessages(this.tcpBuffer);
+      this.tcpBuffer = Buffer.from(rest.subarray(-32)); // disturbi senza fine messaggio: non si accumulano
+      for (const m of messages) {
+        // byte spuri prima della risposta (accensione, cavo appena inserito)
+        const i = m.findIndex((b) => b === this.replyHeader);
+        if (i >= 0) this._onMessage(m.subarray(i));
+      }
+    });
+    port.on('error', (e) => this.emit('error', e));
+    port.on('close', () => {
+      const was = this.connected;
+      this.connected = false;
+      if (this.socket === port) this.socket = null;
+      if (was && !this.closed) { this.openFail = t('serial.lost', { port: this.path }); this.emit('disconnected'); }
+      retry();
+    });
+    this.connected = true;
+    // la camera butta un comando rimasto a metà e svuota la coda (IF_Clear)
+    port.write(Buffer.from([0xff, this.header, 0x01, 0x00, 0x01, 0xff]));
+    this.emit('connected');
+  }
+
   close() {
     this.closed = true;
     clearTimeout(this.reconnectTimer);
@@ -154,7 +203,9 @@ class ViscaTransport extends EventEmitter {
     }
     if (this.socket) {
       try {
-        if (this.mode === 'tcp') this.socket.destroy(); else this.socket.close();
+        if (this.mode === 'tcp') this.socket.destroy();
+        else if (this.mode === 'serial') this.socket.close(() => {});
+        else this.socket.close();
       } catch (_) { /* ignora */ }
     }
     this.socket = null;
@@ -180,7 +231,7 @@ class ViscaTransport extends EventEmitter {
 
   _rawSend(buf) {
     if (!this.socket) return;
-    if (this.mode === 'tcp') {
+    if (this.stream) {
       if (this.connected) this.socket.write(buf);
     } else {
       this.socket.send(buf, this.port, this.host, (err) => { if (err) this.emit('error', err); });
@@ -201,8 +252,8 @@ class ViscaTransport extends EventEmitter {
   // l'assenza di errori nella finestra.
   sendChecked(body, windowMs = 100) {
     const run = () => new Promise((resolve, reject) => {
-      if (this.mode === 'tcp' && !this.connected) {
-        reject(new Error(t('net.notConnected')));
+      if (this.stream && !this.connected) {
+        reject(new Error(this.openFail || t('net.notConnected')));
         return;
       }
       const timer = setTimeout(() => {
@@ -227,8 +278,8 @@ class ViscaTransport extends EventEmitter {
   // da lì in poi slittano tutte di una (salvataggi e controlli del richiamo che falliscono a caso).
   inquire(body, timeoutMs = 900, quiet = false, accept = null) {
     const ask = () => new Promise((resolve, reject) => {
-      if (this.mode === 'tcp' && !this.connected) {
-        reject(new Error(t('net.notConnected')));
+      if (this.stream && !this.connected) {
+        reject(new Error(this.openFail || t('net.notConnected')));
         return;
       }
       const timer = setTimeout(() => {
@@ -363,6 +414,9 @@ class ViscaCamera extends EventEmitter {
       port: opts.port,
       mode: opts.mode,
       address: opts.address || 1,
+      path: opts.path,
+      baud: opts.baud,
+      ...(opts.openSerial ? { openSerial: opts.openSerial } : {}),
     });
     this.lastDrive = null;
     this.lastZoom = null;
@@ -378,7 +432,7 @@ class ViscaCamera extends EventEmitter {
     this.lastDir = { pan: 0, tilt: 0 }; // verso dell'ultimo movimento (+1/−1), salvato con l'inquadratura
     this.t.on('error', (e) => this.emit('log', t('net.error', { error: e.message })));
     this.t.on('visca-error', (e) => this.emit('log', e.message));
-    this.t.on('disconnected', () => this._setState('disconnected', t('net.lostRetry')));
+    this.t.on('disconnected', () => this._setState('disconnected', this.t.openFail || t('net.lostRetry')));
     this.t.on('connected', () => {
       // dopo una (ri)connessione TCP: i comandi inviati durante l'interruzione sono
       // andati persi, quindi si manda uno stop per non lasciare la testa in movimento
@@ -405,7 +459,7 @@ class ViscaCamera extends EventEmitter {
   }
 
   async connect() {
-    this._setState('connecting', `${this.opts.host}:${this.opts.port}`);
+    this._setState('connecting', this.opts.mode === 'serial' ? this.opts.path : `${this.opts.host}:${this.opts.port}`);
     await this.t.open();
     this._health();
     this.healthTimer = setInterval(() => this._health(), 3000);
@@ -438,7 +492,7 @@ class ViscaCamera extends EventEmitter {
   }
 
   _ensureLink() {
-    if (this.opts.mode === 'tcp' && !this.t.connected) throw new Error(t('net.notConnected'));
+    if (this.t.stream && !this.t.connected) throw new Error(this.t.openFail || t('net.notConnected'));
   }
 
   // comando controllato; se la camera è occupata (buffer pieno) si ritenta per ~3 s
@@ -489,7 +543,7 @@ class ViscaCamera extends EventEmitter {
   // Su UDP un pacchetto perso farebbe continuare il movimento (stop) o lascerebbe ferma la testa con
   // la freccia premuta (partenza): si ripete una volta.
   _resendStop(body) {
-    if (this.opts.mode === 'tcp') return;
+    if (this.t.stream) return; // TCP e seriale non perdono pacchetti
     setTimeout(() => {
       if (this.lastDrive === body.join(',')) this.t.send(body);
     }, 90);
@@ -523,7 +577,7 @@ class ViscaCamera extends EventEmitter {
   }
 
   _resend(body, stillValid) {
-    if (this.opts.mode === 'tcp') return;
+    if (this.t.stream) return; // TCP e seriale non perdono pacchetti
     setTimeout(() => { if (stillValid()) this.t.send(body); }, 90);
   }
 

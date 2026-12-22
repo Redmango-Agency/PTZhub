@@ -75,6 +75,16 @@ You can also enter or change the user name and password later: **Settings › Ca
   - **Calibration** with these cameras takes a few seconds: it checks whether the camera reports its position and measures the zoom.
 - **Remote control and PTZ Hub together**: PTZ Hub does not know when you move the camera with its remote. Frame presets with the PTZ Hub arrows (zoom is fine with the remote too) and save them from there. If you move the camera with the remote, recalling a preset brings it back to the saved spot. To put it back on the preset that is **already active** (the highlighted one), recall it again: it makes a tiny jump first, which helps it accept the command. If you had moved it a lot it may stop one step away: recall it once more and it gets there exactly. PTZ Hub also notices the remote when you change the zoom with it: then it puts the head back even when you recall another preset. A PTZ Hub arrow, after the remote, starts again from the last position PTZ Hub knows.
 
+## Camera connected with the RS232 cable
+
+For cameras without a network socket but with an **RS232 IN** (or VISCA IN) socket. Movement is much finer than over USB, which stays connected for the video.
+
+1. Connect a USB–RS232 adapter to the PC and, with a suitable cable, to the camera's RS232 IN socket. The socket shape and wiring are in the camera manual.
+2. In Settings › Camera choose the protocol **VISCA — RS232 cable** and the port (COM3, COM4… on Windows).
+3. Press **Find the camera**: speed and address are found automatically, the camera does not move. Then **Save**.
+
+No reply? Check that the protocol in the camera menu is VISCA and that the cable does not have TX and RX swapped.
+
 ## I see the video but the camera doesn't move
 
 - **The check says “video only” or “without movement”**: the camera answers but has no PTZ commands (it's a fixed camera, or the control is off). Check on its web page that ONVIF or VISCA are enabled.
