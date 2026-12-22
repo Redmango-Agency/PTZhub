@@ -116,7 +116,8 @@ function writeJsonAtomic(file, data) {
 function slotBaseFor(username) {
   let h = 0;
   for (const ch of String(username || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return [10, 30, 50, 110, 130, 150, 170, 190][h % 8];
+  // sotto 64: Sony accetta solo le memorie 0–63, PTZOptics 0–127
+  return [10, 16, 22, 28, 34, 40, 46, 52][h % 8];
 }
 
 class Store {

@@ -1151,9 +1151,9 @@ function usedSlots() {
   return new Set(presets.filter((p) => p.slot != null).map((p) => p.slot));
 }
 
-function nextFreeSlot() {
+function nextFreeSlot(from = settings.slotBase | 0) {
   const used = usedSlots();
-  for (let n = Math.max(0, settings.slotBase | 0); n <= 254; n++) {
+  for (let n = Math.max(0, from); n <= 254; n++) {
     if (n >= 90 && n <= 99) continue; // memorie spesso riservate a funzioni speciali (menu, ecc.)
     if (!used.has(n)) return n;
   }
@@ -1169,7 +1169,8 @@ async function captureCurrent(existingSlot = null) {
   const pos = await ptz.getPosition();
   if (pos && pos.unsupported) {
     // la camera si muove ma non dice dove si trova: si usa una sua memoria interna, che è esatta
-    const slot = existingSlot != null ? existingSlot : nextFreeSlot();
+    // (sotto 64: Sony e altre non hanno memorie più alte)
+    const slot = existingSlot != null ? existingSlot : nextFreeSlot(settings.slotBase > 63 ? 10 : settings.slotBase);
     await ptz.saveSlot(slot);
     toast(t('presets.slotFallback', { n: slot }), 'warn', 8000);
     return { pos: null, slot };

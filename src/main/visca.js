@@ -640,7 +640,8 @@ class ViscaCamera extends EventEmitter {
   }
 
   _ptBody(pan, tilt, digits, ps, ts) {
-    return [0x01, 0x06, 0x02, clamp(ps | 0, 1, PAN_MAX), clamp(ts | 0, 1, TILT_MAX),
+    // Sony (BRC/SRG): nei movimenti assoluti una sola velocità e il secondo byte a 00, dal loro elenco comandi
+    return [0x01, 0x06, 0x02, clamp(ps | 0, 1, PAN_MAX), this.oneSpeed ? 0 : clamp(ts | 0, 1, TILT_MAX),
       ...toNibbles(rawOf(pan, digits), digits), ...toNibbles(rawOf(tilt, 4), 4)];
   }
 
@@ -724,8 +725,16 @@ class ViscaCamera extends EventEmitter {
     if (r0 && axes.every((k) => within(r0, k))) return { ok: true, ms: 0, resent: 0, at: r0, skipped: true };
     const send = async (gs) => {
       for (const g of gs) {
-        // eslint-disable-next-line no-await-in-loop
-        await this._cmd(body(g), { cancelled: check.cancelled });
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await this._cmd(body(g), { cancelled: check.cancelled });
+        } catch (e) {
+          // errore di sintassi: camera che vuole una velocità sola (Sony). Si riprova così e si ricorda
+          if (e.code !== 0x02 || g !== 'pt' || this.oneSpeed) throw e;
+          this.oneSpeed = true;
+          // eslint-disable-next-line no-await-in-loop
+          await this._cmd(body(g), { cancelled: check.cancelled });
+        }
       }
     };
     // solo i gruppi che mancano: uno zoom rimandato uguale farebbe rimettere a fuoco la camera
@@ -967,6 +976,7 @@ class ViscaCamera extends EventEmitter {
         // eslint-disable-next-line no-await-in-loop
         await this._cmd(this._ptBody(to.pan, to.tilt, cur.digits, sp.pan, sp.tilt), { cancelled: () => !alive() });
       } catch (e) {
+        if (e.code === 0x02 && !this.oneSpeed) { this.oneSpeed = true; continue; } // Sony, vedi _ptBody
         if (e.code !== 'CANCELLED') this.emit('log', e.message);
         return;
       }

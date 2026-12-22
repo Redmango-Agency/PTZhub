@@ -128,7 +128,23 @@ async function visca(cheap, opts = {}) {
     ok('tasto premuto più volte: un solo richiamo');
   }
 
-  // 6. ONVIF: camera senza GetStatus (facoltativo), memorie con token scelto dalla camera, STOP
+  // 5b. Sony: nei movimenti assoluti una velocità sola (secondo byte 00)
+  {
+    port += 3;
+    const fake = createFakeCamera({ udpPort: port, tcpPort: port + 1, sonyPort: port + 2, oneSpeed: true });
+    await sleep(60);
+    const cam = new ViscaCamera({ host: '127.0.0.1', port: port + 2, mode: 'sony', timing: TIMING, getApproach: () => ({ on: 'auto' }) });
+    await cam.connect();
+    await sleep(100);
+    const r = await cam.gotoPosition(vpos(500, -100, 0x2000), 0.7);
+    assert.deepStrictEqual([r.verified, r.misses.length, fake.state.pan, fake.state.zoom], [true, 0, 500, 0x2000]);
+    await cam.stepMove(1, 0);
+    assert.ok(fake.state.pan > 500);
+    await cam.disconnect(); fake.close();
+    ok('Sony: movimento assoluto con una velocità sola');
+  }
+
+  // 6. ONVIF: camera senza GetStatus, memorie con token scelto dalla camera, STOP
   {
     const st = { presets: {}, calls: [], pos: null, x: 0, moves: true };
     const srv = http.createServer((req, res) => {

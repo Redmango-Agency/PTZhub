@@ -381,7 +381,8 @@ class OnvifCamera extends EventEmitter {
         this.healthFails = 0;
         this._setState('connected');
       } catch (e) {
-        // «funzione non disponibile»: la camera risponde, quindi è collegata (GetStatus è facoltativo)
+        // «funzione non disponibile»: la camera risponde, quindi è collegata (GetStatus sarebbe obbligatorio, ma
+        // non tutte lo hanno; dire la posizione invece è facoltativo: capacità StatusPosition)
         if (e.status && !e.auth) { this.healthFails = 0; this._setState('connected'); return; }
         this.healthFails += 1;
         if (!e.auth && this.healthFails < 2) return; // una risposta persa non è una camera spenta
@@ -674,8 +675,11 @@ class OnvifCamera extends EventEmitter {
       r = await set(tok);
     } catch (e) {
       if (e.auth || !e.status) throw e;
-      r = await set(String(n)); // camere che invece vogliono il numero della memoria
-      this.slotTokens.set(name, String(n));
+      if (/moving/i.test(e.message)) { // MovingPTZ: la testa non si è ancora fermata
+        await sleep(1000);
+        r = await set(tok);
+      } else r = await set(String(n)); // camere che invece vogliono il numero della memoria
+      if (!tok) this.slotTokens.set(name, String(n));
     }
     const got = (section(r, 'PresetToken') || '').trim();
     if (got) this.slotTokens.set(name, got);

@@ -21,7 +21,7 @@ const CHEAP_DEFAULTS = {
   dropWhileMoving: true, completions: false, jitter: 1, deadband: 3, backlash: 0, tiltLimit: null, tickMs: 20,
 };
 
-function createFakeCamera({ udpPort = 11259, tcpPort = 15678, sonyPort = 15381, panDigits = 4, twoSockets = false, verbose = false, cheap = null } = {}) {
+function createFakeCamera({ udpPort = 11259, tcpPort = 15678, sonyPort = 15381, panDigits = 4, twoSockets = false, verbose = false, cheap = null, oneSpeed = false } = {}) {
   const st = { pan: 0, tilt: 0, zoom: 0, focus: 0x1000, focusAuto: true, slots: {}, log: [], busy: 0, rejected: 0, dropped: 0 };
   const ch = cheap ? { ...CHEAP_DEFAULTS, ...cheap } : null;
   // stato della testa economica (valori con il segno, decimali per il movimento continuo)
@@ -159,6 +159,8 @@ function createFakeCamera({ udpPort = 11259, tcpPort = 15678, sonyPort = 15381, 
       else replies.push([0x90, 0x60, 0x02, 0xff]);
       return replies;
     }
+    // Sony: velocità del tilt diversa da 00 nei movimenti assoluti = errore di sintassi
+    if (oneSpeed && cat === 0x01 && grp === 0x06 && op === 0x02 && rest[1] !== 0) return [[0x90, 0x60, 0x02, 0xff]];
     if (ch && handleCheap(cmd, replies)) return replies;
     if (cat === 0x01) {
       const isLong = (grp === 0x06 && op === 0x02) || (grp === 0x04 && op === 0x47);
